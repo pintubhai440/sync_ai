@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
   Modal,
   RefreshControl,
   ScrollView,
@@ -54,6 +55,7 @@ interface Props {
   tasks: TaskRecord[];
   approvals: PendingApprovalItem[];
   googleConnected: boolean;
+  gmailError: string | null;
   gmailHighlights: GmailHighlight[];
   voiceEnabled: boolean;
   refreshing: boolean;
@@ -71,11 +73,80 @@ interface ChatMessage {
   response?: CoordinateResponse;
 }
 
+interface KeywordSuggestion {
+  id: string;
+  keyword: string;
+  hint: string;
+  prompt: string;
+}
+
+const KEYWORD_SUGGESTIONS: KeywordSuggestion[] = [
+  {
+    id: 'kw-today-report',
+    keyword: 'Today Meetings',
+    hint: 'Aaj ki scheduled meetings ka report',
+    prompt: 'Aaj ka scheduled meeting report do',
+  },
+  {
+    id: 'kw-gmail-summary',
+    keyword: 'Gmail Summary',
+    hint: 'Recent inbox emails aur important alerts summarize karo',
+    prompt: 'Mere recent Gmail emails ka summary do',
+  },
+  {
+    id: 'kw-conflicts',
+    keyword: 'Conflicts',
+    hint: 'Schedule overlap check karo aur fix suggest karo',
+    prompt: 'Aaj aur kal ke schedule conflicts check karo',
+  },
+  {
+    id: 'kw-add-meetings',
+    keyword: 'Add Meetings',
+    hint: 'Ek saath multiple meetings schedule karo',
+    prompt: 'Kal 11 AM Team Sync aur 4 PM Client Call schedule karo',
+  },
+  {
+    id: 'kw-tasks',
+    keyword: 'Pending Tasks',
+    hint: 'High priority tasks aur reminders dikhao',
+    prompt: 'Mere pending tasks aur reminders dikhao',
+  },
+  {
+    id: 'kw-reminder',
+    keyword: 'Set Reminder',
+    hint: 'Kisi kaam ke liye push reminder lagao',
+    prompt: 'Kal subah 10 AM Demo Prep ka reminder lagao',
+  },
+];
+
+const CHATBOX_EXAMPLES: Array<{ title: string; tag: string; prompt: string }> = [
+  {
+    title: 'Today Schedule Report',
+    tag: 'Report',
+    prompt: 'Aaj ka scheduled meeting report do',
+  },
+  {
+    title: 'Summarize Gmail Emails',
+    tag: 'Gmail',
+    prompt: 'Mere recent Gmail emails ka summary do',
+  },
+  {
+    title: 'Add Multiple Meetings',
+    tag: 'Agent',
+    prompt: 'Kal 11 AM Design Review aur 4 PM Demo Call add karo',
+  },
+  {
+    title: 'Check Conflicts & Tasks',
+    tag: 'Conflict',
+    prompt: 'Aaj ke conflicts check karo aur tasks prioritize karo',
+  },
+];
+
 const QUICK_PROMPTS = [
   'Aaj ka scheduled meeting report do',
-  'Summarize my recent Gmail emails',
+  'Mere recent Gmail emails ka summary do',
   'Check schedule & conflicts today',
-  'Schedule demo prep tomorrow 11 AM & remind 15m before',
+  'Kal 11 AM Team Sync aur 4 PM Client Call add karo',
 ];
 
 function getGreeting(): string {
@@ -104,6 +175,7 @@ export function CommandScreen({
   tasks,
   approvals,
   googleConnected,
+  gmailError,
   gmailHighlights,
   voiceEnabled,
   refreshing,
@@ -113,6 +185,7 @@ export function CommandScreen({
   onOpenSettings,
 }: Props) {
   const scrollRef = useRef<ScrollView>(null);
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [instruction, setInstruction] = useState('');
   const [loading, setLoading] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -127,6 +200,37 @@ export function CommandScreen({
   const [openEmails, setOpenEmails] = useState<Record<string, boolean>>({});
   const [insightOpen, setInsightOpen] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
+
+  const filteredSuggestions = useMemo(() => {
+    const emailSuggestions: KeywordSuggestion[] = gmailHighlights.slice(0, 4).map((em) => {
+      const cleanSubj = (em.subject || 'Email').slice(0, 44);
+      return {
+        id: `em-${em.id}`,
+        keyword: 'Gmail',
+        hint: cleanSubj,
+        prompt: `'${em.subject}' email mere Gmail me hai, eska summary do`,
+      };
+    });
+
+    const eventSuggestions: KeywordSuggestion[] = events.slice(0, 3).map((ev) => ({
+      id: `ev-${ev.id}`,
+      keyword: 'Event',
+      hint: `${ev.title} (${formatClock(ev.start_time)})`,
+      prompt: `'${ev.title}' meeting ke details aur koi conflict ho toh batao`,
+    }));
+
+    const combined = [...KEYWORD_SUGGESTIONS, ...emailSuggestions, ...eventSuggestions];
+    const q = instruction.trim().toLowerCase();
+    if (!q) return combined.slice(0, 7);
+
+    const matched = combined.filter(
+      (item) =>
+        item.keyword.toLowerCase().includes(q) ||
+        item.hint.toLowerCase().includes(q) ||
+        item.prompt.toLowerCase().includes(q)
+    );
+    return (matched.length > 0 ? matched : combined).slice(0, 7);
+  }, [instruction, gmailHighlights, events]);
 
   const pendingApprovals = useMemo(
     () => approvals.filter((a) => a.status === 'pending'),
@@ -171,6 +275,13 @@ export function CommandScreen({
     const query = (customText ?? instruction).trim();
     if (!query || loading) return;
 
+    if (blurTimerRef.current) {
+      clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = null;
+    }
+    setInputFocused(false);
+    Keyboard.dismiss();
+
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
       role: 'user',
@@ -202,10 +313,22 @@ export function CommandScreen({
     }
   };
 
+  const handleSelectSuggestion = (item: KeywordSuggestion) => {
+    if (blurTimerRef.current) {
+      clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = null;
+    }
+    setInputFocused(false);
+    setInstruction('');
+    void handleRunText(item.prompt);
+  };
+
   const startVoiceRecording = async () => {
     if (loading || isRecording) return;
     try {
       setErrorMsg(null);
+      setInputFocused(false);
+      Keyboard.dismiss();
       Speech.stop();
 
       const perm = await requestRecordingPermissionsAsync();
@@ -354,7 +477,7 @@ export function CommandScreen({
         ref={scrollRef}
         style={styles.container}
         contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="always"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefreshDashboard} />}
       >
         {/* Greeting + Optional New Chat */}
@@ -381,12 +504,22 @@ export function CommandScreen({
         <View style={[styles.promptBar, inputFocused && styles.promptBarFocused]}>
           <TextInput
             style={styles.promptInput}
-            placeholder="Ask about meetings, Gmail, or add tasks..."
+            placeholder="Search or ask Sync AI (meetings, Gmail, tasks)..."
             placeholderTextColor={colors.onSurfaceMuted}
             value={instruction}
             onChangeText={setInstruction}
-            onFocus={() => setInputFocused(true)}
-            onBlur={() => setInputFocused(false)}
+            onFocus={() => {
+              if (blurTimerRef.current) {
+                clearTimeout(blurTimerRef.current);
+                blurTimerRef.current = null;
+              }
+              setInputFocused(true);
+            }}
+            onBlur={() => {
+              blurTimerRef.current = setTimeout(() => {
+                setInputFocused(false);
+              }, 220);
+            }}
             onSubmitEditing={() => handleRunText()}
             returnKeyType="send"
             multiline={false}
@@ -425,13 +558,55 @@ export function CommandScreen({
           </View>
         </View>
 
+        {/* Automatic Keyword Suggestions when tapping Search / Input box */}
+        {inputFocused && !recordingActive && (
+          <View style={styles.suggestionPanel}>
+            <View style={styles.suggestionHeader}>
+              <View style={styles.replyTitleRow}>
+                <Sparkles size={13} color={colors.primary} />
+                <Text style={styles.suggestionTitle}>Quick Keywords — Tap for instant answer</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => {
+                  setInputFocused(false);
+                  Keyboard.dismiss();
+                }}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <X size={15} color={colors.onSurfaceMuted} />
+              </TouchableOpacity>
+            </View>
+            <View style={styles.suggestionList}>
+              {filteredSuggestions.map((item) => (
+                <TouchableOpacity
+                  key={item.id}
+                  style={styles.suggestionRow}
+                  onPress={() => handleSelectSuggestion(item)}
+                  disabled={loading}
+                >
+                  <View style={styles.keywordBadge}>
+                    <Text style={styles.keywordBadgeText}>{item.keyword}</Text>
+                  </View>
+                  <Text style={styles.suggestionHint} numberOfLines={1}>
+                    {item.hint}
+                  </Text>
+                  <ChevronRight size={14} color={colors.onSurfaceMuted} />
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        )}
+
         {/* Live Recording Status Banner */}
         {recordingActive && (
           <TouchableOpacity style={styles.recordingBanner} onPress={stopVoiceRecording}>
             <View style={styles.recordingDot} />
             <Text style={styles.recordingText}>
-              Listening ({recordingSecs}s)... Tap here or ■ to send voice
+              Listening ({recordingSecs}s)... Speak now
             </Text>
+            <View style={styles.stopChip}>
+              <Text style={styles.stopChipText}>Stop &amp; Send</Text>
+            </View>
           </TouchableOpacity>
         )}
 
@@ -440,6 +615,7 @@ export function CommandScreen({
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.quickRow}
+          keyboardShouldPersistTaps="always"
         >
           {QUICK_PROMPTS.map((q, idx) => (
             <TouchableOpacity
@@ -482,12 +658,36 @@ export function CommandScreen({
         </View>
 
         {/* Gmail Status Strip */}
-        <TouchableOpacity style={styles.gmailStrip} onPress={onOpenSettings} activeOpacity={0.75}>
-          <Mail size={14} color={googleConnected ? colors.primary : colors.onSurfaceMuted} />
-          <Text style={styles.gmailStripText} numberOfLines={1}>
-            {googleConnected
-              ? `Gmail & Calendar connected · ${gmailHighlights.length} recent inbox email(s) synced for chat`
-              : 'Connect Gmail & Google Calendar in Settings for email-aware chat'}
+        <TouchableOpacity
+          style={[
+            styles.gmailStrip,
+            Boolean(googleConnected && gmailError) && styles.gmailStripWarn,
+          ]}
+          onPress={onOpenSettings}
+          activeOpacity={0.75}
+        >
+          <Mail
+            size={14}
+            color={
+              gmailError
+                ? colors.warning
+                : googleConnected
+                  ? colors.primary
+                  : colors.onSurfaceMuted
+            }
+          />
+          <Text
+            style={[
+              styles.gmailStripText,
+              Boolean(googleConnected && gmailError) && styles.gmailStripWarnText,
+            ]}
+            numberOfLines={2}
+          >
+            {!googleConnected
+              ? 'Connect Gmail & Google Calendar in Settings for email-aware chat'
+              : gmailError
+                ? `Gmail sync issue: ${gmailError}`
+                : `Gmail & Calendar connected · ${gmailHighlights.length} recent email(s) synced for chat`}
           </Text>
           <ChevronRight size={14} color={colors.onSurfaceMuted} />
         </TouchableOpacity>
@@ -498,8 +698,45 @@ export function CommandScreen({
           </View>
         )}
 
-        {/* Multi-Turn Conversational Chatbot Thread */}
-        {messages.length > 0 && (
+        {/* Chatbox Examples Card when Empty OR Multi-Turn Thread */}
+        {messages.length === 0 ? (
+          loading ? (
+            <View style={styles.thinkingBubble}>
+              <ActivityIndicator size="small" color={colors.primary} />
+              <Text style={styles.thinkingText}>
+                Coordinating LangGraph agents &amp; checking schedule...
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.examplesBox}>
+              <View style={styles.examplesHeader}>
+                <Sparkles size={15} color={colors.primary} />
+                <Text style={styles.examplesTitle}>Sync AI Chatbox — Try an Example</Text>
+              </View>
+              <Text style={styles.examplesSubtitle}>
+                Tap an example below or click the search bar above for keyword suggestions &amp; mic voice commands:
+              </Text>
+              <View style={styles.examplesGrid}>
+                {CHATBOX_EXAMPLES.map((ex, idx) => (
+                  <TouchableOpacity
+                    key={idx}
+                    style={styles.exampleItem}
+                    onPress={() => handleRunText(ex.prompt)}
+                    disabled={loading || recordingActive}
+                  >
+                    <View style={styles.exampleTopRow}>
+                      <Text style={styles.exampleItemTitle}>{ex.title}</Text>
+                      <View style={styles.exampleTag}>
+                        <Text style={styles.exampleTagText}>{ex.tag}</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.examplePromptText}>“{ex.prompt}”</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          )
+        ) : (
           <View style={styles.chatThread}>
             {messages.map((msg) => {
               if (msg.role === 'user') {
@@ -964,6 +1201,65 @@ const styles = StyleSheet.create({
     color: colors.error,
     flex: 1,
   },
+  stopChip: {
+    backgroundColor: colors.error,
+    borderRadius: radius.xs,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  stopChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.onPrimary,
+  },
+  suggestionPanel: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    borderRadius: radius.md,
+    padding: 12,
+    gap: 8,
+  },
+  suggestionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  suggestionTitle: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.onPrimaryContainer,
+  },
+  suggestionList: {
+    gap: 6,
+  },
+  suggestionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 7,
+    paddingHorizontal: 8,
+    borderRadius: radius.xs,
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  keywordBadge: {
+    backgroundColor: colors.primaryContainer,
+    borderRadius: radius.xs,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  keywordBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.onPrimaryContainer,
+  },
+  suggestionHint: {
+    flex: 1,
+    fontSize: 12,
+    color: colors.onSurface,
+  },
   quickRow: {
     gap: 8,
   },
@@ -1023,10 +1319,77 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
+  gmailStripWarn: {
+    backgroundColor: colors.warningContainer,
+    borderColor: colors.warningBorder,
+  },
   gmailStripText: {
     flex: 1,
     fontSize: 12,
     color: colors.onSurfaceMuted,
+  },
+  gmailStripWarnText: {
+    color: colors.onWarningContainer,
+  },
+  examplesBox: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    padding: 14,
+    gap: 10,
+  },
+  examplesHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  examplesTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.onSurface,
+  },
+  examplesSubtitle: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.onSurfaceMuted,
+  },
+  examplesGrid: {
+    gap: 8,
+  },
+  exampleItem: {
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  exampleTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  exampleItemTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.onSurface,
+  },
+  exampleTag: {
+    backgroundColor: colors.primaryContainer,
+    borderRadius: radius.xs,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  exampleTagText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: colors.onPrimaryContainer,
+  },
+  examplePromptText: {
+    fontSize: 12,
+    color: colors.primary,
   },
   errorBox: {
     backgroundColor: colors.errorContainer,

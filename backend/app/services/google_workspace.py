@@ -1,7 +1,9 @@
 import base64
 import hashlib
 import hmac
+import html as html_lib
 import json
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -26,6 +28,12 @@ GOOGLE_SCOPES = [
     "https://www.googleapis.com/auth/userinfo.email",
 ]
 
+_GMAIL_READONLY_SCOPES = (
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://mail.google.com/",
+    "https://www.googleapis.com/auth/gmail.modify",
+)
+
 _CACHE_TTL_SECONDS = 90.0
 _CACHE_LOCK = threading.Lock()
 _GOOGLE_CTX_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -39,6 +47,13 @@ def invalidate_google_context_cache(user_id: str) -> None:
 def is_google_oauth_configured() -> bool:
     settings = get_settings()
     return bool(settings.google_client_id.strip() and settings.google_client_secret.strip())
+
+
+def has_gmail_scope(scopes_str: str | None) -> bool:
+    if not scopes_str:
+        return False
+    granted = set(scopes_str.split())
+    return any(scope in granted for scope in _GMAIL_READONLY_SCOPES)
 
 
 def sign_oauth_state(user_id: str, return_url: str = "") -> str:
@@ -162,6 +177,46 @@ async def exchange_code_and_store(db: Session, code: str, user_id: str) -> OAuth
     return conn
 
 
+def _to_naive_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt
+    return dt.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _refresh_conn_token(db: Session, conn: OAuthConnection) -> tuple[str | None, str | None]:
+    settings = get_settings()
+    if not conn.refresh_token:
+        return None, "Google access token expired and no refresh token is stored. Please Disconnect & reconnect Google in Settings."
+    if not settings.google_client_id.strip() or not settings.google_client_secret.strip():
+        return None, "Server missing Google OAuth client credentials to refresh token."
+
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "client_id": settings.google_client_id.strip(),
+                    "client_secret": settings.google_client_secret.strip(),
+                    "refresh_token": conn.refresh_token,
+                    "grant_type": "refresh_token",
+                },
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        new_token = data["access_token"]
+        expires_in = int(data.get("expires_in", 3600))
+        conn.access_token = new_token
+        conn.expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
+        if data.get("scope"):
+            conn.scopes = data["scope"]
+        db.commit()
+        return new_token, None
+    except Exception as exc:
+        return None, f"Google token refresh failed ({exc}). Please Disconnect & reconnect Google in Settings."
+
+
 def _credentials_for_user(db: Session, user_id: str) -> Credentials | None:
     settings = get_settings()
     conn = (
@@ -172,6 +227,7 @@ def _credentials_for_user(db: Session, user_id: str) -> Credentials | None:
     if not conn:
         return None
 
+    expiry_naive = _to_naive_utc(conn.expires_at)
     creds = Credentials(
         token=conn.access_token,
         refresh_token=conn.refresh_token,
@@ -179,19 +235,50 @@ def _credentials_for_user(db: Session, user_id: str) -> Credentials | None:
         client_id=settings.google_client_id.strip() or None,
         client_secret=settings.google_client_secret.strip() or None,
         scopes=conn.scopes.split() if conn.scopes else GOOGLE_SCOPES,
+        expiry=expiry_naive,
     )
-    if creds.expired and creds.refresh_token and settings.google_client_id.strip():
-        creds.refresh(Request())
-        conn.access_token = creds.token
-        if creds.expiry:
-            conn.expires_at = creds.expiry.replace(tzinfo=timezone.utc)
-        db.commit()
+    needs_refresh = bool(
+        creds.expired
+        or (expiry_naive is not None and expiry_naive <= datetime.utcnow() + timedelta(minutes=2))
+    )
+    if needs_refresh and conn.refresh_token and settings.google_client_id.strip():
+        try:
+            creds.refresh(Request())
+            conn.access_token = creds.token
+            if creds.expiry:
+                conn.expires_at = creds.expiry.replace(tzinfo=timezone.utc)
+            db.commit()
+        except Exception:
+            new_token, _ = _refresh_conn_token(db, conn)
+            if new_token:
+                creds = Credentials(
+                    token=new_token,
+                    refresh_token=conn.refresh_token,
+                    token_uri="https://oauth2.googleapis.com/token",
+                    client_id=settings.google_client_id.strip() or None,
+                    client_secret=settings.google_client_secret.strip() or None,
+                    scopes=conn.scopes.split() if conn.scopes else GOOGLE_SCOPES,
+                    expiry=_to_naive_utc(conn.expires_at),
+                )
     return creds
+
+
+def _format_http_error(prefix: str, exc: Exception) -> str:
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        detail = ""
+        try:
+            err_json = exc.response.json()
+            detail = err_json.get("error", {}).get("message") or err_json.get("error_description") or ""
+        except Exception:
+            detail = exc.response.text[:160]
+        return f"{prefix}: HTTP {status}{' - ' + detail if detail else ''}"
+    return f"{prefix}: {exc}"
 
 
 def _fetch_calendar_rest(token: str, time_min: str, time_max: str) -> list[dict[str, Any]]:
     try:
-        with httpx.Client(timeout=6.0) as client:
+        with httpx.Client(timeout=8.0) as client:
             resp = client.get(
                 "https://www.googleapis.com/calendar/v3/calendars/primary/events",
                 headers={"Authorization": f"Bearer {token}"},
@@ -221,12 +308,12 @@ def _fetch_calendar_rest(token: str, time_min: str, time_max: str) -> list[dict[
             )
         return out
     except Exception as exc:
-        return [{"error": f"Calendar read failed: {exc}"}]
+        return [{"error": _format_http_error("Calendar read failed", exc)}]
 
 
 def _fetch_tasks_rest(token: str) -> list[dict[str, Any]]:
     try:
-        with httpx.Client(timeout=6.0) as client:
+        with httpx.Client(timeout=8.0) as client:
             resp = client.get(
                 "https://tasks.googleapis.com/tasks/v1/lists/@default/tasks",
                 headers={"Authorization": f"Bearer {token}"},
@@ -245,81 +332,176 @@ def _fetch_tasks_rest(token: str) -> list[dict[str, Any]]:
             for item in items
         ]
     except Exception as exc:
-        return [{"error": f"Tasks read failed: {exc}"}]
+        return [{"error": _format_http_error("Tasks read failed", exc)}]
 
 
-def _fetch_single_gmail_meta(token: str, msg_id: str) -> dict[str, Any] | None:
+def _decode_b64url(data: str) -> str:
+    if not data:
+        return ""
+    padded = data + "=" * ((4 - len(data) % 4) % 4)
     try:
-        with httpx.Client(timeout=5.0) as client:
+        return base64.urlsafe_b64decode(padded.encode("utf-8")).decode("utf-8", errors="ignore")
+    except Exception:
+        return ""
+
+
+def _strip_html(raw_html: str) -> str:
+    cleaned = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", raw_html)
+    cleaned = re.sub(r"(?s)<[^>]+>", " ", cleaned)
+    cleaned = html_lib.unescape(cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _extract_email_body_text(payload: dict[str, Any]) -> str:
+    plain_parts: list[str] = []
+    html_parts: list[str] = []
+
+    def _walk(part: dict[str, Any]) -> None:
+        mime = (part.get("mimeType") or "").lower()
+        body_data = (part.get("body") or {}).get("data")
+        if body_data:
+            decoded = _decode_b64url(body_data)
+            if mime == "text/plain":
+                plain_parts.append(re.sub(r"\s+", " ", decoded).strip())
+            elif mime == "text/html":
+                html_parts.append(_strip_html(decoded))
+        for child in part.get("parts") or []:
+            _walk(child)
+
+    _walk(payload)
+    combined = " ".join(p for p in plain_parts if p).strip()
+    if not combined:
+        combined = " ".join(h for h in html_parts if h).strip()
+    return combined[:750]
+
+
+def _fetch_single_gmail_detail(token: str, msg_id: str) -> dict[str, Any] | None:
+    try:
+        with httpx.Client(timeout=6.0) as client:
             resp = client.get(
                 f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{msg_id}",
                 headers={"Authorization": f"Bearer {token}"},
-                params=[
-                    ("format", "metadata"),
-                    ("metadataHeaders", "Subject"),
-                    ("metadataHeaders", "From"),
-                    ("metadataHeaders", "Date"),
-                ],
+                params={"format": "full"},
             )
             resp.raise_for_status()
             detail = resp.json()
+        payload = detail.get("payload", {})
         headers = {
-            h["name"]: h["value"]
-            for h in detail.get("payload", {}).get("headers", [])
+            h["name"].lower(): h["value"]
+            for h in payload.get("headers", [])
+            if "name" in h and "value" in h
         }
+        snippet = html_lib.unescape(detail.get("snippet", ""))
+        body_preview = _extract_email_body_text(payload) or snippet
         return {
             "id": msg_id,
-            "subject": headers.get("Subject", "(No Subject)"),
-            "from": headers.get("From", ""),
-            "date": headers.get("Date", ""),
-            "snippet": detail.get("snippet", ""),
+            "subject": headers.get("subject", "(No Subject)"),
+            "from": headers.get("from", ""),
+            "date": headers.get("date", ""),
+            "snippet": snippet,
+            "body_preview": body_preview,
         }
     except Exception:
         return None
 
 
-def _fetch_gmail_rest(token: str) -> list[dict[str, Any]]:
+def _fetch_gmail_rest(token: str, gmail_query: str | None = None) -> list[dict[str, Any]]:
     try:
-        with httpx.Client(timeout=6.0) as client:
-            resp = client.get(
+        msg_ids: list[str] = []
+        seen_ids: set[str] = set()
+
+        with httpx.Client(timeout=8.0) as client:
+            if gmail_query and gmail_query.strip():
+                search_resp = client.get(
+                    "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+                    headers={"Authorization": f"Bearer {token}"},
+                    params={
+                        "maxResults": 6,
+                        "q": f"{gmail_query.strip()} -in:spam -in:trash",
+                    },
+                )
+                if search_resp.status_code == 200:
+                    for m in search_resp.json().get("messages", []):
+                        mid = m.get("id")
+                        if mid and mid not in seen_ids:
+                            seen_ids.add(mid)
+                            msg_ids.append(mid)
+
+            list_resp = client.get(
                 "https://gmail.googleapis.com/gmail/v1/users/me/messages",
                 headers={"Authorization": f"Bearer {token}"},
                 params={
-                    "maxResults": 10,
-                    "labelIds": "INBOX",
+                    "maxResults": 12,
+                    "q": "-in:spam -in:trash",
                 },
             )
-            resp.raise_for_status()
-            msg_refs = resp.json().get("messages", [])
-        if not msg_refs:
+            list_resp.raise_for_status()
+            for m in list_resp.json().get("messages", []):
+                mid = m.get("id")
+                if mid and mid not in seen_ids:
+                    seen_ids.add(mid)
+                    msg_ids.append(mid)
+
+        if not msg_ids:
             return []
-        with ThreadPoolExecutor(max_workers=min(6, len(msg_refs))) as pool:
-            details = list(pool.map(lambda m: _fetch_single_gmail_meta(token, m["id"]), msg_refs))
+
+        selected_ids = msg_ids[:14]
+        with ThreadPoolExecutor(max_workers=min(6, len(selected_ids))) as pool:
+            details = list(pool.map(lambda mid: _fetch_single_gmail_detail(token, mid), selected_ids))
         return [d for d in details if d is not None]
     except Exception as exc:
-        return [{"error": f"Gmail read failed: {exc}"}]
+        return [{"error": _format_http_error("Gmail read failed", exc)}]
+
+
+def _extract_error(items: list[dict[str, Any]]) -> str | None:
+    for item in items:
+        if "error" in item:
+            return str(item["error"])
+    return None
 
 
 def fetch_live_google_context(
     db: Session,
     user_id: str,
     force_refresh: bool = False,
+    gmail_query: str | None = None,
 ) -> dict[str, Any]:
     """
     Retrieves authorized Calendar events, Google Tasks, and recent Gmail alerts
-    in parallel with a 90s TTL cache to keep agent responses sub-second on context retrieval.
+    in parallel with token refresh recovery and smart caching.
     """
+    has_targeted_query = bool(gmail_query and gmail_query.strip())
     now_mono = time.monotonic()
-    if not force_refresh:
+    if not force_refresh and not has_targeted_query:
         with _CACHE_LOCK:
             cached = _GOOGLE_CTX_CACHE.get(user_id)
             if cached and cached[0] > now_mono:
                 return cached[1]
 
+    conn = (
+        db.query(OAuthConnection)
+        .filter(OAuthConnection.user_id == user_id, OAuthConnection.provider == "google")
+        .first()
+    )
+    if not conn:
+        return {
+            "connected": False,
+            "gmail_scope_ok": False,
+            "gmail_error": None,
+            "calendar_error": None,
+            "calendar_events": [],
+            "google_tasks": [],
+            "gmail_highlights": [],
+        }
+
+    gmail_scope_ok = has_gmail_scope(conn.scopes)
     creds = _credentials_for_user(db, user_id)
     if not creds or not creds.token:
         return {
             "connected": False,
+            "gmail_scope_ok": gmail_scope_ok,
+            "gmail_error": "Google credentials missing. Please reconnect Google Account in Settings.",
+            "calendar_error": None,
             "calendar_events": [],
             "google_tasks": [],
             "gmail_highlights": [],
@@ -330,23 +512,61 @@ def fetch_live_google_context(
     time_min = (now - timedelta(hours=12)).isoformat()
     time_max = (now + timedelta(days=30)).isoformat()
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        cal_future = pool.submit(_fetch_calendar_rest, token, time_min, time_max)
-        tasks_future = pool.submit(_fetch_tasks_rest, token)
-        gmail_future = pool.submit(_fetch_gmail_rest, token)
+    def _run_parallel(tok: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            cal_f = pool.submit(_fetch_calendar_rest, tok, time_min, time_max)
+            tasks_f = pool.submit(_fetch_tasks_rest, tok)
+            if gmail_scope_ok:
+                gmail_f = pool.submit(_fetch_gmail_rest, tok, gmail_query)
+            else:
+                gmail_f = None
+            cal_res = cal_f.result()
+            tasks_res = tasks_f.result()
+            gmail_res = (
+                gmail_f.result()
+                if gmail_f is not None
+                else [
+                    {
+                        "error": (
+                            "Gmail read permission (gmail.readonly scope) was not granted. "
+                            "Please tap Disconnect and Connect Google Account again in Settings."
+                        )
+                    }
+                ]
+            )
+            return cal_res, tasks_res, gmail_res
 
-        calendar_events = cal_future.result()
-        google_tasks = tasks_future.result()
-        gmail_highlights = gmail_future.result()
+    calendar_events, google_tasks, gmail_highlights = _run_parallel(token)
+
+    cal_err = _extract_error(calendar_events)
+    gmail_err = _extract_error(gmail_highlights)
+    if ((cal_err and "401" in cal_err) or (gmail_err and "401" in gmail_err)) and conn.refresh_token:
+        refreshed_token, refresh_err = _refresh_conn_token(db, conn)
+        if refreshed_token:
+            gmail_scope_ok = has_gmail_scope(conn.scopes)
+            calendar_events, google_tasks, gmail_highlights = _run_parallel(refreshed_token)
+            cal_err = _extract_error(calendar_events)
+            gmail_err = _extract_error(gmail_highlights)
+        elif refresh_err:
+            gmail_err = refresh_err
 
     payload = {
         "connected": True,
+        "gmail_scope_ok": gmail_scope_ok,
+        "gmail_error": gmail_err,
+        "calendar_error": cal_err,
         "calendar_events": calendar_events,
         "google_tasks": google_tasks,
         "gmail_highlights": gmail_highlights,
     }
-    with _CACHE_LOCK:
-        _GOOGLE_CTX_CACHE[user_id] = (time.monotonic() + _CACHE_TTL_SECONDS, payload)
+
+    has_any_error = bool(cal_err or gmail_err or _extract_error(google_tasks))
+    if not has_any_error and not has_targeted_query:
+        with _CACHE_LOCK:
+            _GOOGLE_CTX_CACHE[user_id] = (time.monotonic() + _CACHE_TTL_SECONDS, payload)
+    elif has_any_error:
+        invalidate_google_context_cache(user_id)
+
     return payload
 
 
@@ -419,11 +639,15 @@ def sync_google_workspace_to_db(db: Session, user_id: str) -> dict[str, Any]:
             synced_tasks += 1
 
     db.commit()
+    valid_emails = [em for em in context["gmail_highlights"] if "error" not in em]
     return {
         "synced": True,
         "synced_events": synced_events,
         "synced_tasks": synced_tasks,
-        "gmail_highlights": context["gmail_highlights"],
+        "synced_emails": len(valid_emails),
+        "gmail_scope_ok": context.get("gmail_scope_ok", True),
+        "gmail_error": context.get("gmail_error"),
+        "gmail_highlights": valid_emails,
     }
 
 

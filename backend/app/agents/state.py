@@ -21,6 +21,8 @@ class AgentState(TypedDict):
     retrieved_reminders: list[dict[str, Any]]
     gmail_highlights: list[dict[str, Any]]
     google_connected: bool
+    gmail_scope_ok: bool
+    gmail_error: str
 
     # Conflict analysis, schedule, and raw action drafts
     conflicts_detected: list[dict[str, Any]]

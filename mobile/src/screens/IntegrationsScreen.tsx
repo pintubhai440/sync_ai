@@ -47,6 +47,8 @@ interface Props {
     oauth_configured_on_server: boolean;
     connected: boolean;
     connected_email: string | null;
+    gmail_scope_ok?: boolean;
+    gmail_error?: string | null;
   };
   agentRuns: AgentRunRecord[];
   refreshing: boolean;
@@ -122,11 +124,17 @@ export function IntegrationsScreen({
     setBusy(true);
     try {
       const res = await syncGoogleWorkspace();
-      setServerStatus(
-        res.synced
-          ? `Synced ${res.synced_events ?? 0} event(s) and ${res.synced_tasks ?? 0} task(s).`
-          : res.reason || 'Sync skipped'
-      );
+      if (!res.synced) {
+        setServerStatus(res.reason || 'Sync skipped');
+      } else if (res.gmail_error) {
+        setServerStatus(
+          `Synced ${res.synced_events ?? 0} event(s), ${res.synced_tasks ?? 0} task(s). Gmail note: ${res.gmail_error}`
+        );
+      } else {
+        setServerStatus(
+          `Synced ${res.synced_events ?? 0} event(s), ${res.synced_tasks ?? 0} task(s), and ${res.synced_emails ?? 0} Gmail message(s).`
+        );
+      }
       await onRefresh();
     } catch (err) {
       setServerStatus(err instanceof Error ? err.message : 'Sync failed.');
@@ -289,6 +297,9 @@ export function IntegrationsScreen({
                 Connected as {googleIntegration.connected_email || 'Authorized User'}
               </Text>
             </View>
+            {!!googleIntegration.gmail_error && (
+              <Text style={styles.gmailWarnBanner}>{googleIntegration.gmail_error}</Text>
+            )}
             <View style={styles.rowActions}>
               <TouchableOpacity style={styles.secondaryBtn} onPress={handleSync} disabled={busy}>
                 <RefreshCw size={14} color={colors.onPrimaryContainer} />
@@ -473,6 +484,18 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: colors.onSuccessContainer,
     flex: 1,
+  },
+  gmailWarnBanner: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.onWarningContainer,
+    backgroundColor: colors.warningContainer,
+    borderWidth: 1,
+    borderColor: colors.warningBorder,
+    borderRadius: radius.xs,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 10,
   },
   rowActions: {
     flexDirection: 'row',

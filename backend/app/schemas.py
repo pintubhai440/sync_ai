@@ -24,6 +24,15 @@ class CoordinateRequest(BaseModel):
     chat_history: list[ChatHistoryTurn] = Field(default_factory=list)
 
 
+class VoiceTranscribeBase64Request(BaseModel):
+    user_id: str = Field(default="demo-user", min_length=1, max_length=64)
+    audio_base64: str = Field(min_length=1)
+    mime_type: str = Field(default="audio/mp4", max_length=120)
+    timezone_name: str = Field(default="Asia/Kolkata", max_length=64)
+    auto_coordinate: bool = True
+    chat_history: list[ChatHistoryTurn] = Field(default_factory=list)
+
+
 class ApprovalDecisionRequest(BaseModel):
     user_id: str = Field(min_length=1, max_length=64)
     decision: Literal["approve", "reject"]

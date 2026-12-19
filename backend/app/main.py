@@ -1,3 +1,5 @@
+import base64
+import binascii
 import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -29,6 +31,7 @@ from app.schemas import (
     CreateTaskRequest,
     SessionUpsertRequest,
     UpdateTaskRequest,
+    VoiceTranscribeBase64Request,
 )
 from app.services.approval_executor import execute_approved_action
 from app.services.gemini_client import GeminiNotConfiguredError, transcribe_audio_bytes
@@ -36,6 +39,7 @@ from app.services.google_workspace import (
     build_google_auth_url,
     exchange_code_and_store,
     fetch_live_google_context,
+    has_gmail_scope,
     invalidate_google_context_cache,
     is_google_oauth_configured,
     sync_google_workspace_to_db,
@@ -163,6 +167,61 @@ def coordinate_tasks(payload: CoordinateRequest, db: Session = Depends(get_db)) 
         raise HTTPException(status_code=500, detail=f"Agent coordination error: {exc}") from exc
 
 
+def _normalize_audio_mime(raw_content_type: str | None) -> str:
+    raw_ct = (raw_content_type or "").split(";")[0].strip().lower()
+    mime_map = {
+        "": "audio/mp4",
+        "application/octet-stream": "audio/mp4",
+        "audio/m4a": "audio/mp4",
+        "audio/x-m4a": "audio/mp4",
+        "audio/mp4a-latm": "audio/mp4",
+        "audio/mp3": "audio/mpeg",
+    }
+    return mime_map.get(raw_ct, raw_ct)
+
+
+def _process_voice_bytes(
+    db: Session,
+    audio_bytes: bytes,
+    raw_mime_type: str,
+    user_id: str,
+    timezone_name: str,
+    auto_coordinate: bool,
+    chat_history: list[dict[str, str]],
+) -> dict[str, Any]:
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded audio is empty.")
+    if len(audio_bytes) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Audio exceeds 15MB limit.")
+
+    mime_type = _normalize_audio_mime(raw_mime_type)
+    try:
+        transcript = transcribe_audio_bytes(audio_bytes=audio_bytes, mime_type=mime_type)
+    except GeminiNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Speech-to-Text failed: {exc}") from exc
+
+    if not transcript:
+        raise HTTPException(status_code=422, detail="Could not transcribe spoken audio. Please speak clearly.")
+
+    coordination = None
+    if auto_coordinate:
+        coordination = run_coordination_pipeline(
+            db=db,
+            user_id=user_id,
+            instruction=transcript,
+            input_mode="voice",
+            timezone_name=timezone_name,
+            chat_history=chat_history,
+        )
+
+    return {
+        "transcript": transcript,
+        "coordination": coordination,
+    }
+
+
 @app.post("/api/voice/transcribe")
 async def transcribe_voice(
     audio: UploadFile = File(...),
@@ -174,31 +233,6 @@ async def transcribe_voice(
 ) -> dict[str, Any]:
     _ensure_user(db, user_id)
     audio_bytes = await audio.read()
-    if not audio_bytes:
-        raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
-    if len(audio_bytes) > 15 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="Audio file exceeds 15MB limit.")
-
-    raw_ct = (audio.content_type or "").split(";")[0].strip().lower()
-    mime_map = {
-        "": "audio/mp4",
-        "application/octet-stream": "audio/mp4",
-        "audio/m4a": "audio/mp4",
-        "audio/x-m4a": "audio/mp4",
-        "audio/mp3": "audio/mpeg",
-    }
-    mime_type = mime_map.get(raw_ct, raw_ct)
-
-    try:
-        transcript = transcribe_audio_bytes(audio_bytes=audio_bytes, mime_type=mime_type)
-    except GeminiNotConfiguredError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Speech-to-Text failed: {exc}") from exc
-
-    if not transcript:
-        raise HTTPException(status_code=422, detail="Could not transcribe spoken audio. Please speak clearly.")
-
     parsed_history: list[dict[str, str]] = []
     try:
         raw_hist = json.loads(chat_history_json or "[]")
@@ -209,21 +243,41 @@ async def transcribe_voice(
     except Exception:
         parsed_history = []
 
-    coordination = None
-    if auto_coordinate:
-        coordination = run_coordination_pipeline(
-            db=db,
-            user_id=user_id,
-            instruction=transcript,
-            input_mode="voice",
-            timezone_name=timezone_name,
-            chat_history=parsed_history,
-        )
+    return _process_voice_bytes(
+        db=db,
+        audio_bytes=audio_bytes,
+        raw_mime_type=audio.content_type or "",
+        user_id=user_id,
+        timezone_name=timezone_name,
+        auto_coordinate=auto_coordinate,
+        chat_history=parsed_history,
+    )
 
-    return {
-        "transcript": transcript,
-        "coordination": coordination,
-    }
+
+@app.post("/api/voice/transcribe-base64")
+def transcribe_voice_base64(
+    payload: VoiceTranscribeBase64Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    _ensure_user(db, payload.user_id)
+    raw_b64 = payload.audio_base64.strip()
+    if "," in raw_b64 and raw_b64.lower().startswith("data:"):
+        raw_b64 = raw_b64.split(",", 1)[1]
+    try:
+        audio_bytes = base64.b64decode(raw_b64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid base64 audio payload.") from exc
+
+    history = [{"role": t.role, "text": t.text} for t in payload.chat_history[-8:]]
+    return _process_voice_bytes(
+        db=db,
+        audio_bytes=audio_bytes,
+        raw_mime_type=payload.mime_type,
+        user_id=payload.user_id,
+        timezone_name=payload.timezone_name,
+        auto_coordinate=payload.auto_coordinate,
+        chat_history=history,
+    )
 
 
 @app.get("/api/dashboard")
@@ -271,20 +325,27 @@ def get_dashboard(user_id: str = Query("demo-user"), db: Session = Depends(get_d
     )
 
     gmail_highlights: list[dict[str, Any]] = []
+    gmail_error: str | None = None
+    gmail_scope_ok = bool(google_conn and has_gmail_scope(google_conn.scopes))
     if google_conn:
         try:
             g_ctx = fetch_live_google_context(db, user_id)
+            gmail_scope_ok = bool(g_ctx.get("gmail_scope_ok", gmail_scope_ok))
+            gmail_error = g_ctx.get("gmail_error")
             gmail_highlights = [
                 em for em in g_ctx.get("gmail_highlights", []) if "error" not in em
             ][:8]
-        except Exception:
+        except Exception as exc:
             gmail_highlights = []
+            gmail_error = str(exc)
 
     return {
         "google_integration": {
             "oauth_configured_on_server": is_google_oauth_configured(),
             "connected": bool(google_conn),
             "connected_email": google_conn.connected_email if google_conn else None,
+            "gmail_scope_ok": gmail_scope_ok,
+            "gmail_error": gmail_error,
         },
         "gmail_highlights": gmail_highlights,
         "events": [

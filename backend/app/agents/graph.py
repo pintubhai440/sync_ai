@@ -52,6 +52,9 @@ def _normalize_iso(raw: str | None, tz: ZoneInfo, fallback_hours: int = 1) -> st
 
 def _detect_intent(instruction: str) -> str:
     lower = instruction.lower()
+    if any(m in lower for m in ("gmail", "email", "mail", "inbox")):
+        if not any(a in lower for a in ("add ", "create ", "schedule ", "book ", "remind", "set ")):
+            return "email_query"
     mutation_markers = (
         "add ",
         "add\n",
@@ -76,15 +79,35 @@ def _detect_intent(instruction: str) -> str:
         "kar do",
     )
     if any(m in lower for m in mutation_markers):
-        if any(q in lower for q in ("report", "kya hai", "what", "list", "show", "batao", "dikhao", "summary", "check")):
+        if any(q in lower for q in ("report", "kya hai", "what", "list", "show", "batao", "dikhao", "summary", "summarize", "check")):
             if not any(a in lower for a in ("add", "create", "schedule", "book", "remind", "set ", "reschedule", "postpone")):
                 return "report"
         return "schedule_mutation"
     if any(m in lower for m in ("gmail", "email", "mail", "inbox", "message")):
         return "email_query"
-    if any(m in lower for m in ("report", "schedule", "meeting", "agenda", "today", "aaj", "tomorrow", "kal", "task", "conflict", "kya", "batao", "show", "list", "summary")):
+    if any(m in lower for m in ("report", "schedule", "meeting", "agenda", "today", "aaj", "tomorrow", "kal", "task", "conflict", "kya", "batao", "show", "list", "summary", "summarize")):
         return "report"
     return "general_chat"
+
+
+_EMAIL_STOPWORDS = {
+    "gmail", "email", "emails", "mail", "inbox", "mere", "meri", "mera", "mujhe",
+    "eska", "iska", "uska", "summary", "summarize", "summarise", "do", "karo", "krdo",
+    "batao", "dikhao", "check", "find", "search", "about", "from", "with", "hai",
+    "hain", "mein", "me", "ka", "ki", "ke", "ko", "aur", "and", "the", "my", "this",
+    "that", "please", "recent", "latest", "today", "aaj", "give", "show", "tell",
+}
+
+
+def _extract_gmail_search_terms(instruction: str) -> str | None:
+    words = []
+    for raw in instruction.replace("&", " ").replace(",", " ").replace("?", " ").split():
+        cleaned = raw.strip(".,!?:;\"'()[]{}")
+        if len(cleaned) >= 3 and cleaned.lower() not in _EMAIL_STOPWORDS:
+            words.append(cleaned)
+    if not words:
+        return None
+    return " ".join(words[:5])
 
 
 def build_task_coordination_graph(db: Session):
@@ -175,7 +198,14 @@ def build_task_coordination_graph(db: Session):
             .all()
         )
 
-        google_ctx = fetch_live_google_context(db, user_id)
+        is_email_intent = state.get("intent_type") == "email_query"
+        gmail_query = _extract_gmail_search_terms(state["instruction"]) if is_email_intent else None
+        google_ctx = fetch_live_google_context(
+            db,
+            user_id,
+            force_refresh=is_email_intent,
+            gmail_query=gmail_query,
+        )
 
         events_list = [
             {
@@ -231,6 +261,12 @@ def build_task_coordination_graph(db: Session):
         ]
         gmail_list = google_ctx.get("gmail_highlights", [])
         valid_emails = [em for em in gmail_list if "error" not in em]
+        gmail_error = str(google_ctx.get("gmail_error") or "")
+        gmail_scope_ok = bool(google_ctx.get("gmail_scope_ok", False))
+
+        gmail_trace_note = f"{len(valid_emails)} Gmail message(s)"
+        if gmail_error:
+            gmail_trace_note = f"{len(valid_emails)} Gmail message(s) ({gmail_error[:110]})"
 
         elapsed = int((time.perf_counter() - t0) * 1000)
         return {
@@ -239,6 +275,8 @@ def build_task_coordination_graph(db: Session):
             "retrieved_reminders": reminders_list,
             "gmail_highlights": gmail_list,
             "google_connected": google_ctx["connected"],
+            "gmail_scope_ok": gmail_scope_ok,
+            "gmail_error": gmail_error,
             "trace": [
                 {
                     "agent": "Information Retrieval Agent",
@@ -246,9 +284,13 @@ def build_task_coordination_graph(db: Session):
                     "duration_ms": elapsed,
                     "summary": (
                         f"Retrieved {len(events_list)} events, {len(tasks_list)} tasks, "
-                        f"{len(reminders_list)} reminders, and {len(valid_emails)} Gmail message(s)."
+                        f"{len(reminders_list)} reminders, and {gmail_trace_note}."
                     ),
-                    "details": {"google_connected": google_ctx["connected"]},
+                    "details": {
+                        "google_connected": google_ctx["connected"],
+                        "gmail_scope_ok": gmail_scope_ok,
+                        "gmail_error": gmail_error or None,
+                    },
                 }
             ],
         }
@@ -336,9 +378,10 @@ def build_task_coordination_graph(db: Session):
                 "subject": em.get("subject", ""),
                 "from": em.get("from", ""),
                 "date": em.get("date", ""),
-                "snippet": str(em.get("snippet", ""))[:180],
+                "snippet": str(em.get("snippet", ""))[:220],
+                "body_preview": str(em.get("body_preview") or em.get("snippet") or "")[:600],
             }
-            for em in state["gmail_highlights"][:8]
+            for em in state["gmail_highlights"][:12]
             if "error" not in em
         ]
 
@@ -348,7 +391,7 @@ def build_task_coordination_graph(db: Session):
             "1. Match the user's language (clear English, or Hinglish/Hindi if the user writes in Hinglish/Hindi).\n"
             "2. Answer the user's EXACT request directly in `assistant_reply` using the provided `today_events`, `upcoming_events`, `tasks`, `reminders`, and `emails` (Gmail).\n"
             "   - If the user asks for today's scheduled meetings report (e.g. 'aaj ka scheduled meeting ka report do'), list today's events clearly with exact local times and locations (or clearly say no meetings are scheduled today). Mention pending tasks if helpful.\n"
-            "   - If the user asks about Gmail / emails (and `google_connected` is false or `emails` is empty), politely tell them to connect Gmail in Settings/Integrations; if emails exist, summarize the relevant subjects, senders, and deadlines clearly.\n"
+            "   - If the user asks about Gmail / emails: check `gmail_error` first. If `gmail_error` is non-empty, tell the user the exact diagnostic issue clearly (for example, missing Gmail permission or expired token -> tap Disconnect and Connect Google Account again in Settings). If `google_connected` is false, tell them to connect Google in Settings. Otherwise search `emails` (both `subject` and `body_preview`) carefully and summarize matching emails with clear dates, times, senders, and key details!\n"
             "3. `proposed_actions` and `proposed_reminders`: ONLY populate these when the user explicitly asks to add, schedule, create, or set a meeting, task, or reminder. You may stage up to 6 `proposed_actions` (so multi-meeting requests like adding 2-5 meetings work in one turn) and up to 4 `proposed_reminders`. If the user only asked a question, report, or email check, return `[]` for both!\n"
             "4. `conflicts`: ONLY include conflicts relevant to the date/timeframe the user asked about or the new meetings they are adding. Do NOT repeat unrelated future conflicts if the user only asked for today's report or Gmail summary.\n"
             "5. `voice_summary`: Write a natural, conversational 1-2 sentence spoken response that directly answers THIS specific question (e.g., 'Today you have 2 meetings: ...' or 'I staged 2 meetings for tomorrow at 10 AM and 4 PM.'). NEVER repeat generic boilerplate.\n\n"
@@ -371,6 +414,8 @@ def build_task_coordination_graph(db: Session):
                 "tz": state["timezone_name"],
                 "intent_type": state.get("intent_type", "general_chat"),
                 "google_connected": state.get("google_connected", False),
+                "gmail_scope_ok": state.get("gmail_scope_ok", False),
+                "gmail_error": state.get("gmail_error", ""),
                 "recent_chat": state.get("chat_history", [])[-6:],
                 "request": state["instruction"],
                 "today_events": today_events,
@@ -627,6 +672,8 @@ def run_coordination_pipeline(
         "retrieved_reminders": [],
         "gmail_highlights": [],
         "google_connected": False,
+        "gmail_scope_ok": False,
+        "gmail_error": "",
         "conflicts_detected": [],
         "suggested_schedule": [],
         "planned_actions_raw": [],

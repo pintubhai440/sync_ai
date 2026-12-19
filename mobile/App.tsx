@@ -198,6 +198,7 @@ export default function App() {
               tasks={dashboard.tasks}
               approvals={dashboard.approvals}
               googleConnected={dashboard.google_integration.connected}
+              gmailError={dashboard.google_integration.gmail_error || null}
               gmailHighlights={dashboard.gmail_highlights || []}
               voiceEnabled={voiceEnabled}
               refreshing={refreshing}

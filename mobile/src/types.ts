@@ -104,6 +104,8 @@ export interface DashboardResponse {
     oauth_configured_on_server: boolean;
     connected: boolean;
     connected_email: string | null;
+    gmail_scope_ok?: boolean;
+    gmail_error?: string | null;
   };
   gmail_highlights?: GmailHighlight[];
   events: ScheduleEventItem[];

@@ -127,12 +127,78 @@ export async function runCoordinator(
 }
 
 function inferAudioFileMeta(audioUri: string): { name: string; type: string } {
-  const lower = audioUri.toLowerCase();
-  if (lower.endsWith('.webm')) return { name: 'voice-command.webm', type: 'audio/webm' };
-  if (lower.endsWith('.wav')) return { name: 'voice-command.wav', type: 'audio/wav' };
-  if (lower.endsWith('.3gp')) return { name: 'voice-command.3gp', type: 'audio/3gpp' };
-  if (lower.endsWith('.caf')) return { name: 'voice-command.caf', type: 'audio/x-caf' };
+  const cleanUri = audioUri.split('?')[0].toLowerCase();
+  if (cleanUri.endsWith('.webm')) return { name: 'voice-command.webm', type: 'audio/webm' };
+  if (cleanUri.endsWith('.wav')) return { name: 'voice-command.wav', type: 'audio/wav' };
+  if (cleanUri.endsWith('.ogg')) return { name: 'voice-command.ogg', type: 'audio/ogg' };
+  if (cleanUri.endsWith('.aac')) return { name: 'voice-command.aac', type: 'audio/aac' };
+  if (cleanUri.endsWith('.mp3')) return { name: 'voice-command.mp3', type: 'audio/mpeg' };
+  if (cleanUri.endsWith('.3gp')) return { name: 'voice-command.3gp', type: 'audio/3gpp' };
   return { name: 'voice-command.m4a', type: 'audio/mp4' };
+}
+
+function readUriAsBase64(uri: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.onerror = () => reject(new Error('Could not read recorded audio file from device.'));
+    xhr.onload = () => {
+      const blob = xhr.response as Blob | null;
+      if (!blob) {
+        reject(new Error('Recorded audio buffer is empty.'));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Failed to encode recorded audio.'));
+      reader.onloadend = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const commaIdx = result.indexOf(',');
+        const base64 = commaIdx >= 0 ? result.slice(commaIdx + 1) : result;
+        if (!base64) {
+          reject(new Error('Encoded voice audio was empty.'));
+          return;
+        }
+        resolve(base64);
+      };
+      reader.readAsDataURL(blob);
+    };
+    xhr.responseType = 'blob';
+    xhr.open('GET', uri, true);
+    xhr.send(null);
+  });
+}
+
+function uploadMultipartWithXhr(
+  url: string,
+  formData: FormData
+): Promise<{
+  transcript: string;
+  coordination: CoordinateResponse | null;
+}> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.onerror = () => reject(new Error('Network error while uploading voice command.'));
+    xhr.onload = () => {
+      const rawText = xhr.responseText || '';
+      let data: Record<string, unknown> = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = { detail: rawText || `Voice transcription failed (${xhr.status})` };
+      }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new Error(String(data.detail || `Voice transcription failed (${xhr.status})`)));
+        return;
+      }
+      resolve(
+        data as {
+          transcript: string;
+          coordination: CoordinateResponse | null;
+        }
+      );
+    };
+    xhr.send(formData);
+  });
 }
 
 export async function uploadVoiceAndCoordinate(
@@ -146,42 +212,55 @@ export async function uploadVoiceAndCoordinate(
   const userId = await getUserId();
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
   const { name, type } = inferAudioFileMeta(audioUri);
+  const recentHistory = chatHistory.slice(-8);
 
-  const formData = new FormData();
   if (Platform.OS === 'web' && (audioUri.startsWith('blob:') || audioUri.startsWith('http'))) {
+    const formData = new FormData();
     const audioResp = await fetch(audioUri);
     const blob = await audioResp.blob();
     formData.append('audio', blob, name);
-  } else {
+    formData.append('user_id', userId);
+    formData.append('timezone_name', timezone);
+    formData.append('auto_coordinate', 'true');
+    formData.append('chat_history_json', JSON.stringify(recentHistory));
+    return uploadMultipartWithXhr(`${baseUrl}/api/voice/transcribe`, formData);
+  }
+
+  try {
+    const audioBase64 = await readUriAsBase64(audioUri);
+    return await requestJson<{
+      transcript: string;
+      coordination: CoordinateResponse | null;
+    }>('/api/voice/transcribe-base64', {
+      method: 'POST',
+      body: JSON.stringify({
+        user_id: userId,
+        audio_base64: audioBase64,
+        mime_type: type,
+        timezone_name: timezone,
+        auto_coordinate: true,
+        chat_history: recentHistory,
+      }),
+    });
+  } catch (base64Err) {
+    // Fallback to React Native native XMLHttpRequest multipart if blob encoding failed
+    const formData = new FormData();
     formData.append('audio', {
       uri: audioUri,
       name,
       type,
     } as unknown as Blob);
-  }
-  formData.append('user_id', userId);
-  formData.append('timezone_name', timezone);
-  formData.append('auto_coordinate', 'true');
-  formData.append('chat_history_json', JSON.stringify(chatHistory.slice(-8)));
+    formData.append('user_id', userId);
+    formData.append('timezone_name', timezone);
+    formData.append('auto_coordinate', 'true');
+    formData.append('chat_history_json', JSON.stringify(recentHistory));
 
-  const res = await fetch(`${baseUrl}/api/voice/transcribe`, {
-    method: 'POST',
-    body: formData,
-  });
-  const rawText = await res.text();
-  let data: Record<string, unknown> = {};
-  try {
-    data = rawText ? JSON.parse(rawText) : {};
-  } catch {
-    data = { detail: rawText || `Voice transcription failed (${res.status})` };
+    try {
+      return await uploadMultipartWithXhr(`${baseUrl}/api/voice/transcribe`, formData);
+    } catch {
+      throw base64Err;
+    }
   }
-  if (!res.ok) {
-    throw new Error(String(data.detail || `Voice transcription failed (${res.status})`));
-  }
-  return data as {
-    transcript: string;
-    coordination: CoordinateResponse | null;
-  };
 }
 
 export async function decideApproval(
@@ -259,6 +338,9 @@ export async function syncGoogleWorkspace(): Promise<{
   synced: boolean;
   synced_events?: number;
   synced_tasks?: number;
+  synced_emails?: number;
+  gmail_scope_ok?: boolean;
+  gmail_error?: string | null;
   reason?: string;
 }> {
   const userId = await getUserId();
