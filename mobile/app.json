@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "TaskPilot AI Coordinator",
-    "slug": "taskpilot-ai-coordinator",
+    "name": "Sync AI",
+    "slug": "sync-ai-coordinator",
     "version": "1.0.0",
     "orientation": "portrait",
     "scheme": "taskagent",
@@ -10,11 +10,11 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "Record voice instructions for your Personal AI Task Coordinator."
+        "NSMicrophoneUsageDescription": "Record voice instructions for Sync AI, your Personal AI Task Coordinator."
       }
     },
     "android": {
-      "package": "com.taskpilot.coordinator",
+      "package": "com.syncai.coordinator",
       "permissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.POST_NOTIFICATIONS"
@@ -24,13 +24,13 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Record voice instructions for your Personal AI Task Coordinator."
+          "microphonePermission": "Record voice instructions for Sync AI, your Personal AI Task Coordinator."
         }
       ],
       [
         "expo-notifications",
         {
-          "color": "#1D4ED8"
+          "color": "#4F46E5"
         }
       ]
     ]

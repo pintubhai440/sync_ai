@@ -3,7 +3,10 @@ import type { CoordinateResponse, DashboardResponse } from '../types';
 
 const STORAGE_URL_KEY = 'taskpilot_backend_url';
 const STORAGE_USER_KEY = 'taskpilot_user_id';
-const DEFAULT_API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:8000';
+const STORAGE_NAME_KEY = 'syncai_user_name';
+const STORAGE_ONBOARDED_KEY = 'syncai_onboarded';
+const DEFAULT_API_URL =
+  process.env.EXPO_PUBLIC_API_URL || 'https://syncai-production-1b132e52.up.railway.app';
 
 export async function getBackendUrl(): Promise<string> {
   const saved = await AsyncStorage.getItem(STORAGE_URL_KEY);
@@ -22,6 +25,26 @@ export async function getUserId(): Promise<string> {
   const generated = 'mobile-user-01';
   await AsyncStorage.setItem(STORAGE_USER_KEY, generated);
   return generated;
+}
+
+export async function getUserName(): Promise<string> {
+  const saved = await AsyncStorage.getItem(STORAGE_NAME_KEY);
+  return saved?.trim() || 'Alex';
+}
+
+export async function setUserName(name: string): Promise<string> {
+  const cleaned = name.trim() || 'Alex';
+  await AsyncStorage.setItem(STORAGE_NAME_KEY, cleaned);
+  return cleaned;
+}
+
+export async function hasCompletedOnboarding(): Promise<boolean> {
+  const flag = await AsyncStorage.getItem(STORAGE_ONBOARDED_KEY);
+  return flag === 'true';
+}
+
+export async function setCompletedOnboarding(done: boolean): Promise<void> {
+  await AsyncStorage.setItem(STORAGE_ONBOARDED_KEY, done ? 'true' : 'false');
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -60,15 +83,16 @@ export async function fetchDashboard(): Promise<DashboardResponse> {
   return requestJson(`/api/dashboard?user_id=${encodeURIComponent(userId)}`);
 }
 
-export async function registerPushToken(token: string | null): Promise<void> {
+export async function registerPushToken(token: string | null, displayName?: string): Promise<void> {
   const userId = await getUserId();
+  const name = displayName || (await getUserName());
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
   await requestJson('/api/users/session', {
     method: 'POST',
     body: JSON.stringify({
       user_id: userId,
-      email: `${userId}@taskpilot.app`,
-      name: 'Mobile User',
+      email: `${userId}@syncai.app`,
+      name,
       timezone_name: timezone,
       expo_push_token: token,
     }),
@@ -145,6 +169,23 @@ export async function updateTaskStatus(
   await requestJson(`/api/tasks/${taskId}`, {
     method: 'PATCH',
     body: JSON.stringify({ user_id: userId, status }),
+  });
+}
+
+export async function createQuickTask(
+  title: string,
+  priority: 'high' | 'medium' | 'low' = 'medium',
+  description = ''
+): Promise<void> {
+  const userId = await getUserId();
+  await requestJson('/api/tasks', {
+    method: 'POST',
+    body: JSON.stringify({
+      user_id: userId,
+      title,
+      description,
+      priority,
+    }),
   });
 }
 

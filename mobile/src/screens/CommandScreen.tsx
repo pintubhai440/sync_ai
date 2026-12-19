@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,12 +19,12 @@ import {
 import * as Speech from 'expo-speech';
 import {
   AlertTriangle,
+  ArrowUp,
   Check,
+  ChevronRight,
   Mic,
-  Send,
+  Sparkles,
   Square,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react-native';
 import { AgentPipelineCard } from '../components/AgentPipelineCard';
@@ -32,28 +34,100 @@ import {
   uploadVoiceAndCoordinate,
 } from '../services/api';
 import { scheduleLocalReminderNotification } from '../services/notifications';
-import type { CoordinateResponse } from '../types';
+import { colors, radius, spacing } from '../theme/tokens';
+import type {
+  CoordinateResponse,
+  PendingApprovalItem,
+  ScheduleEventItem,
+  TaskRecord,
+} from '../types';
 
 interface Props {
+  userName: string;
+  events: ScheduleEventItem[];
+  tasks: TaskRecord[];
+  approvals: PendingApprovalItem[];
+  refreshing: boolean;
   onRefreshDashboard: () => Promise<void>;
+  onOpenCalendar: () => void;
+  onOpenApprovals: () => void;
 }
 
 const QUICK_PROMPTS = [
-  'Check my schedule today, detect any conflicts, and suggest priorities.',
-  'Schedule a 45-min Project Demo Prep tomorrow at 11 AM and set a reminder 15 mins before.',
-  'Review my tasks and emails and create a focused evening study plan.',
+  'Check schedule & conflicts today',
+  'Schedule demo prep tomorrow 11 AM & remind 15m before',
+  'Prioritize my tasks and trip/email deadlines',
 ];
 
-export function CommandScreen({ onRefreshDashboard }: Props) {
+function getGreeting(): string {
+  const hr = new Date().getHours();
+  if (hr < 12) return 'Good morning';
+  if (hr < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function dotColorForEvent(ev: ScheduleEventItem): string {
+  if (ev.has_conflict) return colors.warning;
+  if (ev.source_app === 'google_calendar') return colors.primary;
+  if (ev.source_app === 'gmail') return colors.info;
+  return colors.success;
+}
+
+function formatClock(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '--:--';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+export function CommandScreen({
+  userName,
+  events,
+  tasks,
+  approvals,
+  refreshing,
+  onRefreshDashboard,
+  onOpenCalendar,
+  onOpenApprovals,
+}: Props) {
   const [instruction, setInstruction] = useState('');
   const [loading, setLoading] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [voiceEnabled] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastTranscript, setLastTranscript] = useState<string | null>(null);
   const [result, setResult] = useState<CoordinateResponse | null>(null);
   const [decidingId, setDecidingId] = useState<number | null>(null);
+  const [showTrace, setShowTrace] = useState(false);
+  const [insightOpen, setInsightOpen] = useState(false);
+  const [inputFocused, setInputFocused] = useState(false);
+
+  const pendingApprovals = useMemo(
+    () => approvals.filter((a) => a.status === 'pending'),
+    [approvals]
+  );
+
+  const stats = useMemo(() => {
+    const now = new Date();
+    const todayKey = now.toDateString();
+    const weekAhead = now.getTime() + 7 * 24 * 60 * 60 * 1000;
+
+    const todayEvents = events.filter((e) => new Date(e.start_time).toDateString() === todayKey);
+    const activeTasks = tasks.filter((t) => t.status !== 'completed');
+    const completedToday = tasks.filter((t) => t.status === 'completed').length;
+    const weeklyItems =
+      events.filter((e) => {
+        const ts = new Date(e.start_time).getTime();
+        return ts >= now.getTime() - 12 * 3600 * 1000 && ts <= weekAhead;
+      }).length + activeTasks.length;
+
+    return {
+      todayCount: todayEvents.length + activeTasks.length,
+      completedCount: completedToday,
+      weeklyCount: weeklyItems,
+      todaySchedule: (todayEvents.length > 0 ? todayEvents : events).slice(0, 5),
+    };
+  }, [events, tasks]);
 
   const speakSummary = (text: string) => {
     if (!voiceEnabled || !text) return;
@@ -116,7 +190,7 @@ export function CommandScreen({ onRefreshDashboard }: Props) {
         setResult(res.coordination);
         speakSummary(res.coordination.voice_summary);
       }
-      await onRefreshDashboard();
+      void onRefreshDashboard();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Voice processing failed.');
     } finally {
@@ -155,350 +229,816 @@ export function CommandScreen({ onRefreshDashboard }: Props) {
     }
   };
 
+  const topInsightApproval = pendingApprovals[0] || result?.pending_approvals.find((a) => a.status === 'pending');
+  const topConflict = events.find((e) => e.has_conflict) || result?.conflicts_detected[0];
+  const insightCount = pendingApprovals.length;
+
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <View style={styles.topRow}>
-        <View>
-          <Text style={styles.title}>Coordinator Agent</Text>
-          <Text style={styles.subtitle}>
-            Text or voice planning with conflict checks and approval gates
-          </Text>
+    <View style={styles.root}>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefreshDashboard} />}
+      >
+        {/* Greeting */}
+        <Text style={styles.greeting}>
+          {getGreeting()}, {userName}
+        </Text>
+
+        {/* Full-width Stitch Input Bar with embedded Send / Mic */}
+        <View style={[styles.promptBar, inputFocused && styles.promptBarFocused]}>
+          <TextInput
+            style={styles.promptInput}
+            placeholder="Anything in mind?"
+            placeholderTextColor={colors.onSurfaceMuted}
+            value={instruction}
+            onChangeText={setInstruction}
+            onFocus={() => setInputFocused(true)}
+            onBlur={() => setInputFocused(false)}
+            onSubmitEditing={() => handleRunText()}
+            returnKeyType="send"
+          />
+
+          <View style={styles.promptControls}>
+            {instruction.trim().length > 0 && (
+              <TouchableOpacity
+                style={styles.sendIconBtn}
+                onPress={() => handleRunText()}
+                disabled={loading}
+                accessibilityLabel="Run AI coordinator"
+              >
+                {loading ? (
+                  <ActivityIndicator size="small" color={colors.onPrimary} />
+                ) : (
+                  <ArrowUp size={16} color={colors.onPrimary} />
+                )}
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              style={[styles.micIconBtn, isRecording && styles.micIconBtnActive]}
+              onPress={isRecording ? stopVoiceRecording : startVoiceRecording}
+              disabled={loading}
+              accessibilityLabel={isRecording ? 'Stop voice recording' : 'Voice input'}
+            >
+              {loading && !instruction.trim() ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : isRecording ? (
+                <Square size={15} color={colors.onPrimary} />
+              ) : (
+                <Mic size={17} color={colors.primary} />
+              )}
+            </TouchableOpacity>
+          </View>
         </View>
-        <TouchableOpacity
-          style={styles.ttsToggle}
-          onPress={() => {
-            if (voiceEnabled) Speech.stop();
-            setVoiceEnabled(!voiceEnabled);
-          }}
+
+        {/* Compact Quick Suggestions */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.quickRow}
         >
-          {voiceEnabled ? (
-            <Volume2 size={20} color="#1D4ED8" />
-          ) : (
-            <VolumeX size={20} color="#64748B" />
-          )}
+          {QUICK_PROMPTS.map((q, idx) => (
+            <TouchableOpacity
+              key={idx}
+              style={styles.quickChip}
+              onPress={() => handleRunText(q)}
+              disabled={loading}
+            >
+              <Text style={styles.quickChipText} numberOfLines={1}>
+                {q}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+
+        {/* 3-Column Horizontal Stat Strip (Verbatim Stitch Design) */}
+        <View style={styles.statStrip}>
+          <View style={[styles.statCol, styles.statPrimary, styles.statDivider]}>
+            <Text style={[styles.statNumber, { color: colors.onPrimaryContainer }]}>
+              {stats.todayCount}
+            </Text>
+            <Text style={[styles.statLabel, { color: colors.onPrimaryContainer }]}>
+              Today&apos;s Tasks
+            </Text>
+          </View>
+          <View style={[styles.statCol, styles.statSuccess, styles.statDivider]}>
+            <Text style={[styles.statNumber, { color: colors.onSuccessContainer }]}>
+              {stats.completedCount}
+            </Text>
+            <Text style={[styles.statLabel, { color: colors.onSuccessContainer }]}>
+              Completed
+            </Text>
+          </View>
+          <View style={[styles.statCol, styles.statInfo]}>
+            <Text style={[styles.statNumber, { color: colors.onInfoContainer }]}>
+              {stats.weeklyCount}
+            </Text>
+            <Text style={[styles.statLabel, { color: colors.onInfoContainer }]}>Weekly</Text>
+          </View>
+        </View>
+
+        {errorMsg && (
+          <View style={styles.errorBox}>
+            <Text style={styles.errorText}>{errorMsg}</Text>
+          </View>
+        )}
+
+        {lastTranscript && (
+          <View style={styles.transcriptBox}>
+            <Text style={styles.transcriptLabel}>VOICE TRANSCRIPT</Text>
+            <Text style={styles.transcriptValue}>“{lastTranscript}”</Text>
+          </View>
+        )}
+
+        {/* Active Coordinator Output Card */}
+        {result && (
+          <View style={styles.resultBlock}>
+            <View style={styles.replyCard}>
+              <View style={styles.replyHeader}>
+                <View style={styles.replyTitleRow}>
+                  <Sparkles size={15} color={colors.primary} />
+                  <Text style={styles.replyTitle}>Coordinator Summary</Text>
+                </View>
+                <TouchableOpacity onPress={() => setShowTrace((v) => !v)}>
+                  <Text style={styles.traceToggle}>
+                    {showTrace ? 'Hide Trace' : 'View Trace'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={styles.replyText}>{result.assistant_reply}</Text>
+            </View>
+
+            {result.conflicts_detected.length > 0 && (
+              <View style={styles.conflictBox}>
+                <View style={styles.conflictTop}>
+                  <AlertTriangle size={15} color={colors.warning} />
+                  <Text style={styles.conflictHeading}>
+                    {result.conflicts_detected.length} Conflict(s) Found
+                  </Text>
+                </View>
+                {result.conflicts_detected.map((c, idx) => (
+                  <View key={idx} style={styles.conflictItem}>
+                    <Text style={styles.conflictName}>
+                      {c.title} · {c.severity.toUpperCase()}
+                    </Text>
+                    <Text style={styles.conflictReason}>{c.reason}</Text>
+                    <Text style={styles.conflictFix}>Suggested fix: {c.resolution}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
+
+            {result.pending_approvals.length > 0 && (
+              <View style={styles.approvalSection}>
+                <Text style={styles.sectionSubLabel}>
+                  PROPOSED ACTIONS ({result.pending_approvals.length})
+                </Text>
+                {result.pending_approvals.map((app) => {
+                  const isPending = app.status === 'pending';
+                  const isBusy = decidingId === app.id;
+                  return (
+                    <View key={app.id} style={styles.approvalCard}>
+                      <Text style={styles.approvalMeta}>
+                        {app.agent_name} · {app.priority.toUpperCase()}
+                      </Text>
+                      <Text style={styles.approvalSummary}>{app.summary}</Text>
+                      {!!app.conflict_warning && (
+                        <Text style={styles.approvalWarn}>{app.conflict_warning}</Text>
+                      )}
+                      {isPending ? (
+                        <View style={styles.approvalBtns}>
+                          <TouchableOpacity
+                            style={styles.rejectBtn}
+                            onPress={() => handleApproval(app.id, 'reject')}
+                            disabled={isBusy}
+                          >
+                            <X size={15} color={colors.onSurfaceMuted} />
+                            <Text style={styles.rejectText}>Reject</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={styles.approveBtn}
+                            onPress={() => handleApproval(app.id, 'approve')}
+                            disabled={isBusy}
+                          >
+                            {isBusy ? (
+                              <ActivityIndicator size="small" color={colors.onPrimary} />
+                            ) : (
+                              <>
+                                <Check size={15} color={colors.onPrimary} />
+                                <Text style={styles.approveText}>Approve &amp; Execute</Text>
+                              </>
+                            )}
+                          </TouchableOpacity>
+                        </View>
+                      ) : (
+                        <Text style={styles.resolvedText}>
+                          {app.status.toUpperCase()} — {app.execution_result || 'Saved'}
+                        </Text>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+
+            {showTrace && <AgentPipelineCard trace={result.trace} />}
+          </View>
+        )}
+
+        {/* Today's Schedule (Hairline Divider List matching Stitch verbatim) */}
+        <View style={styles.scheduleSection}>
+          <View style={styles.scheduleHeaderRow}>
+            <Text style={styles.scheduleHeading}>Today&apos;s Schedule</Text>
+            <TouchableOpacity onPress={onOpenCalendar}>
+              <Text style={styles.seeAllLink}>See Calendar</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.scheduleList}>
+            {stats.todaySchedule.length === 0 ? (
+              <View style={styles.emptyRow}>
+                <Text style={styles.emptyRowText}>
+                  No events synced yet. Ask Sync AI above or connect Calendar in Settings.
+                </Text>
+              </View>
+            ) : (
+              stats.todaySchedule.map((ev, index) => (
+                <View
+                  key={ev.id}
+                  style={[
+                    styles.scheduleRow,
+                    index < stats.todaySchedule.length - 1 && styles.scheduleRowBorder,
+                  ]}
+                >
+                  <View style={[styles.dot, { backgroundColor: dotColorForEvent(ev) }]} />
+                  <Text style={styles.scheduleTime}>{formatClock(ev.start_time)}</Text>
+                  <Text style={styles.scheduleTitle} numberOfLines={1}>
+                    {ev.title}
+                  </Text>
+                </View>
+              ))
+            )}
+          </View>
+        </View>
+      </ScrollView>
+
+      {/* Floating AI Insight Pill above Bottom Nav (Verbatim Stitch Design) */}
+      <View style={styles.floatingWrap} pointerEvents="box-none">
+        <TouchableOpacity
+          style={styles.insightPill}
+          onPress={() => setInsightOpen(true)}
+          activeOpacity={0.88}
+        >
+          <Sparkles size={15} color={colors.primary} />
+          <Text style={styles.insightPillText}>
+            AI Insight{insightCount > 0 ? ` (${insightCount})` : ''}
+          </Text>
+          <ChevronRight size={15} color={colors.onPrimaryContainer} />
         </TouchableOpacity>
       </View>
 
-      <View style={styles.composerCard}>
-        <TextInput
-          style={styles.input}
-          placeholder="Tell your coordinator what to plan, check, or remind..."
-          placeholderTextColor="#94A3B8"
-          multiline
-          value={instruction}
-          onChangeText={setInstruction}
-        />
-        <View style={styles.composerActions}>
-          <TouchableOpacity
-            style={[styles.micBtn, isRecording && styles.micBtnActive]}
-            onPress={isRecording ? stopVoiceRecording : startVoiceRecording}
-            disabled={loading}
-          >
-            {isRecording ? (
-              <Square size={18} color="#FFFFFF" />
-            ) : (
-              <Mic size={18} color="#1D4ED8" />
-            )}
-            <Text style={[styles.micLabel, isRecording && styles.micLabelActive]}>
-              {isRecording ? 'Stop & Run' : 'Voice'}
-            </Text>
-          </TouchableOpacity>
+      {/* Interactive AI Insight Bottom Sheet */}
+      <Modal
+        visible={insightOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setInsightOpen(false)}
+      >
+        <View style={styles.sheetBackdrop}>
+          <View style={styles.sheetCard}>
+            <View style={styles.sheetHeader}>
+              <View style={styles.replyTitleRow}>
+                <Sparkles size={17} color={colors.primary} />
+                <Text style={styles.sheetTitle}>AI Insight</Text>
+              </View>
+              <TouchableOpacity
+                style={styles.sheetCloseBtn}
+                onPress={() => setInsightOpen(false)}
+              >
+                <X size={18} color={colors.onSurfaceMuted} />
+              </TouchableOpacity>
+            </View>
 
-          <TouchableOpacity
-            style={[styles.sendBtn, (!instruction.trim() || loading) && styles.sendBtnDisabled]}
-            onPress={() => handleRunText()}
-            disabled={!instruction.trim() || loading}
-          >
-            {loading ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
+            {topInsightApproval ? (
+              <>
+                <Text style={styles.sheetBody}>
+                  {topInsightApproval.conflict_warning
+                    ? `${topInsightApproval.conflict_warning} Proposed action: ${topInsightApproval.summary}`
+                    : `${topInsightApproval.agent_name} recommends: ${topInsightApproval.summary}`}
+                </Text>
+                <View style={styles.sheetActions}>
+                  <TouchableOpacity
+                    style={styles.sheetSecondaryBtn}
+                    onPress={async () => {
+                      await handleApproval(topInsightApproval.id, 'reject');
+                      setInsightOpen(false);
+                    }}
+                    disabled={decidingId === topInsightApproval.id}
+                  >
+                    <Text style={styles.sheetSecondaryText}>Reject</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.sheetPrimaryBtn}
+                    onPress={async () => {
+                      await handleApproval(topInsightApproval.id, 'approve');
+                      setInsightOpen(false);
+                    }}
+                    disabled={decidingId === topInsightApproval.id}
+                  >
+                    <Text style={styles.sheetPrimaryText}>Approve &amp; Execute</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : topConflict ? (
+              <>
+                <Text style={styles.sheetBody}>
+                  {'conflict_reason' in topConflict
+                    ? `${topConflict.title}: ${topConflict.conflict_reason}`
+                    : `${topConflict.title}: ${topConflict.reason} ${topConflict.resolution}`}
+                </Text>
+                <View style={styles.sheetActions}>
+                  <TouchableOpacity
+                    style={styles.sheetSecondaryBtn}
+                    onPress={() => setInsightOpen(false)}
+                  >
+                    <Text style={styles.sheetSecondaryText}>Dismiss</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.sheetPrimaryBtn}
+                    onPress={() => {
+                      setInsightOpen(false);
+                      onOpenApprovals();
+                    }}
+                  >
+                    <Text style={styles.sheetPrimaryText}>Resolve in Schedule</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
             ) : (
               <>
-                <Send size={16} color="#FFFFFF" />
-                <Text style={styles.sendLabel}>Coordinate</Text>
+                <Text style={styles.sheetBody}>
+                  Your schedule is clear right now with zero pending conflicts. Ask Sync AI above to plan a meeting, check deadlines, or organize your week.
+                </Text>
+                <TouchableOpacity
+                  style={styles.sheetPrimaryBtn}
+                  onPress={() => setInsightOpen(false)}
+                >
+                  <Text style={styles.sheetPrimaryText}>Got it</Text>
+                </TouchableOpacity>
               </>
             )}
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.promptRow}>
-        {QUICK_PROMPTS.map((q, idx) => (
-          <TouchableOpacity
-            key={idx}
-            style={styles.promptCard}
-            onPress={() => handleRunText(q)}
-            disabled={loading}
-          >
-            <Text style={styles.promptText} numberOfLines={2}>
-              {q}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
-
-      {errorMsg && (
-        <View style={styles.errorBox}>
-          <Text style={styles.errorText}>{errorMsg}</Text>
-        </View>
-      )}
-
-      {lastTranscript && (
-        <View style={styles.transcriptBox}>
-          <Text style={styles.transcriptLabel}>Voice Transcript</Text>
-          <Text style={styles.transcriptValue}>“{lastTranscript}”</Text>
-        </View>
-      )}
-
-      {result && (
-        <View style={styles.resultSection}>
-          <View style={styles.replyCard}>
-            <Text style={styles.replyLabel}>Coordinator Summary</Text>
-            <Text style={styles.replyText}>{result.assistant_reply}</Text>
-            <Text style={styles.metaLine}>
-              Plan: {result.coordinator_plan}
-            </Text>
           </View>
-
-          {result.conflicts_detected.length > 0 && (
-            <View style={styles.conflictCard}>
-              <View style={styles.conflictHeader}>
-                <AlertTriangle size={18} color="#DC2626" />
-                <Text style={styles.conflictTitle}>
-                  {result.conflicts_detected.length} Scheduling Conflict(s) Detected
-                </Text>
-              </View>
-              {result.conflicts_detected.map((c, idx) => (
-                <View key={idx} style={styles.conflictItem}>
-                  <Text style={styles.conflictName}>
-                    {c.title} · {c.severity.toUpperCase()}
-                  </Text>
-                  <Text style={styles.conflictReason}>{c.reason}</Text>
-                  <Text style={styles.conflictFix}>Suggested fix: {c.resolution}</Text>
-                </View>
-              ))}
-            </View>
-          )}
-
-          {result.pending_approvals.length > 0 && (
-            <View style={styles.approvalsBlock}>
-              <Text style={styles.sectionHeading}>
-                Actions Requiring Your Approval ({result.pending_approvals.length})
-              </Text>
-              {result.pending_approvals.map((app) => {
-                const isPending = app.status === 'pending';
-                const isBusy = decidingId === app.id;
-                return (
-                  <View key={app.id} style={styles.approvalCard}>
-                    <Text style={styles.approvalMeta}>
-                      {app.agent_name} · {app.priority.toUpperCase()} PRIORITY
-                    </Text>
-                    <Text style={styles.approvalSummary}>{app.summary}</Text>
-                    {!!app.conflict_warning && (
-                      <Text style={styles.approvalWarn}>{app.conflict_warning}</Text>
-                    )}
-
-                    {isPending ? (
-                      <View style={styles.approvalActions}>
-                        <TouchableOpacity
-                          style={styles.rejectBtn}
-                          onPress={() => handleApproval(app.id, 'reject')}
-                          disabled={isBusy}
-                        >
-                          <X size={16} color="#475569" />
-                          <Text style={styles.rejectText}>Reject</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={styles.approveBtn}
-                          onPress={() => handleApproval(app.id, 'approve')}
-                          disabled={isBusy}
-                        >
-                          {isBusy ? (
-                            <ActivityIndicator size="small" color="#FFFFFF" />
-                          ) : (
-                            <>
-                              <Check size={16} color="#FFFFFF" />
-                              <Text style={styles.approveText}>Approve & Execute</Text>
-                            </>
-                          )}
-                        </TouchableOpacity>
-                      </View>
-                    ) : (
-                      <Text style={styles.resolvedStatus}>
-                        Status: {app.status.toUpperCase()} — {app.execution_result || 'Done'}
-                      </Text>
-                    )}
-                  </View>
-                );
-              })}
-            </View>
-          )}
-
-          <AgentPipelineCard trace={result.trace} />
         </View>
-      )}
-    </ScrollView>
+      </Modal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAFC' },
-  content: { padding: 16, paddingBottom: 32 },
-  topRow: {
+  root: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  container: {
+    flex: 1,
+  },
+  content: {
+    paddingHorizontal: spacing.page,
+    paddingTop: 4,
+    paddingBottom: 88,
+    gap: 18,
+  },
+  greeting: {
+    fontSize: 22,
+    lineHeight: 28,
+    letterSpacing: -0.3,
+    fontWeight: '500',
+    color: colors.onSurface,
+  },
+  promptBar: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 14,
-  },
-  title: { fontSize: 22, fontWeight: '700', color: '#0F172A' },
-  subtitle: { fontSize: 13, color: '#64748B', marginTop: 2 },
-  ttsToggle: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
     alignItems: 'center',
-    justifyContent: 'center',
-  },
-  composerCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+    backgroundColor: colors.surfaceSubtle,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    padding: 14,
+    borderColor: colors.border,
+    borderRadius: radius.xs,
+    paddingLeft: 16,
+    paddingRight: 8,
+    minHeight: 50,
+    gap: 8,
   },
-  input: {
-    minHeight: 76,
-    fontSize: 15,
-    color: '#0F172A',
-    textAlignVertical: 'top',
+  promptBarFocused: {
+    backgroundColor: colors.surface,
+    borderColor: colors.primary,
   },
-  composerActions: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 12,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
+  promptInput: {
+    flex: 1,
+    fontSize: 14,
+    color: colors.onSurface,
+    paddingVertical: 12,
   },
-  micBtn: {
+  promptControls: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 14,
-    height: 42,
-    borderRadius: 10,
-    backgroundColor: '#EFF6FF',
   },
-  micBtnActive: {
-    backgroundColor: '#DC2626',
+  sendIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.xs,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  micLabel: { fontSize: 14, fontWeight: '600', color: '#1D4ED8' },
-  micLabelActive: { color: '#FFFFFF' },
-  sendBtn: {
+  micIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.xs,
+    backgroundColor: colors.primaryContainer,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  micIconBtnActive: {
+    backgroundColor: colors.error,
+  },
+  quickRow: {
+    gap: 8,
+  },
+  quickChip: {
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.xs,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    maxWidth: 230,
+  },
+  quickChipText: {
+    fontSize: 12,
+    color: colors.onSurfaceMuted,
+    fontWeight: '500',
+  },
+  statStrip: {
+    flexDirection: 'row',
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
+  },
+  statCol: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 6,
+    gap: 2,
+  },
+  statDivider: {
+    borderRightWidth: 1,
+    borderRightColor: colors.border,
+  },
+  statPrimary: { backgroundColor: colors.primaryContainer },
+  statSuccess: { backgroundColor: colors.successContainer },
+  statInfo: { backgroundColor: colors.infoContainer },
+  statNumber: {
+    fontSize: 18,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  statLabel: {
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  errorBox: {
+    backgroundColor: colors.errorContainer,
+    borderWidth: 1,
+    borderColor: colors.errorBorder,
+    borderRadius: radius.sm,
+    padding: 12,
+  },
+  errorText: {
+    fontSize: 13,
+    color: colors.error,
+  },
+  transcriptBox: {
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    padding: 12,
+    gap: 2,
+  },
+  transcriptLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.onSurfaceMuted,
+  },
+  transcriptValue: {
+    fontSize: 13,
+    color: colors.onSurface,
+    fontStyle: 'italic',
+  },
+  resultBlock: {
+    gap: 12,
+  },
+  replyCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    borderRadius: radius.md,
+    padding: 14,
+    gap: 8,
+  },
+  replyHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  replyTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  replyTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.onPrimaryContainer,
+  },
+  traceToggle: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: colors.primary,
+  },
+  replyText: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.onSurface,
+  },
+  conflictBox: {
+    backgroundColor: colors.warningContainer,
+    borderWidth: 1,
+    borderColor: colors.warningBorder,
+    borderRadius: radius.md,
+    padding: 14,
+    gap: 8,
+  },
+  conflictTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  conflictHeading: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.onWarningContainer,
+  },
+  conflictItem: {
+    borderTopWidth: 1,
+    borderTopColor: colors.warningBorder,
+    paddingTop: 6,
+    gap: 2,
+  },
+  conflictName: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.onWarningContainer,
+  },
+  conflictReason: {
+    fontSize: 12,
+    color: colors.onWarningContainer,
+  },
+  conflictFix: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: colors.primary,
+  },
+  approvalSection: {
+    gap: 8,
+  },
+  sectionSubLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.4,
+    color: colors.onSurfaceMuted,
+  },
+  approvalCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    padding: 14,
+    gap: 6,
+  },
+  approvalMeta: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.onSurfaceMuted,
+  },
+  approvalSummary: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: colors.onSurface,
+  },
+  approvalWarn: {
+    fontSize: 12,
+    color: colors.onWarningContainer,
+  },
+  approvalBtns: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 6,
+  },
+  rejectBtn: {
+    flex: 1,
+    height: 38,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  rejectText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.onSurfaceMuted,
+  },
+  approveBtn: {
+    flex: 1.6,
+    height: 38,
+    borderRadius: radius.sm,
+    backgroundColor: colors.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
+  approveText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.onPrimary,
+  },
+  resolvedText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.onSuccessContainer,
+    marginTop: 2,
+  },
+  scheduleSection: {
+    gap: 8,
+    paddingTop: 2,
+  },
+  scheduleHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  scheduleHeading: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: colors.onSurface,
+  },
+  seeAllLink: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: colors.primary,
+  },
+  scheduleList: {
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: colors.border,
+  },
+  scheduleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingVertical: 14,
+  },
+  scheduleRowBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  dot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  scheduleTime: {
+    width: 68,
+    fontSize: 12,
+    fontWeight: '500',
+    color: colors.onSurfaceMuted,
+    fontVariant: ['tabular-nums'],
+  },
+  scheduleTitle: {
+    flex: 1,
+    fontSize: 14,
+    color: colors.onSurface,
+  },
+  emptyRow: {
+    paddingVertical: 18,
+  },
+  emptyRowText: {
+    fontSize: 13,
+    color: colors.onSurfaceMuted,
+    lineHeight: 19,
+  },
+  floatingWrap: {
+    position: 'absolute',
+    bottom: 14,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  insightPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 18,
-    height: 42,
-    borderRadius: 10,
-    backgroundColor: '#1D4ED8',
-  },
-  sendBtnDisabled: { backgroundColor: '#94A3B8' },
-  sendLabel: { fontSize: 14, fontWeight: '600', color: '#FFFFFF' },
-  promptRow: { marginTop: 12, marginBottom: 4 },
-  promptCard: {
-    width: 230,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
+    borderRadius: radius.xs,
+    backgroundColor: colors.primaryContainer,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    padding: 12,
-    marginRight: 10,
+    borderColor: colors.primaryBorder,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 8,
+    elevation: 3,
   },
-  promptText: { fontSize: 12, color: '#334155', lineHeight: 17 },
-  errorBox: {
-    marginTop: 12,
-    backgroundColor: '#FEF2F2',
-    borderWidth: 1,
-    borderColor: '#FECACA',
-    borderRadius: 12,
-    padding: 12,
+  insightPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.onPrimaryContainer,
   },
-  errorText: { fontSize: 13, color: '#B91C1C' },
-  transcriptBox: {
-    marginTop: 12,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    padding: 12,
-  },
-  transcriptLabel: { fontSize: 11, fontWeight: '700', color: '#64748B', marginBottom: 2 },
-  transcriptValue: { fontSize: 14, color: '#0F172A', fontStyle: 'italic' },
-  resultSection: { marginTop: 12 },
-  replyCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    padding: 16,
-  },
-  replyLabel: { fontSize: 12, fontWeight: '700', color: '#1D4ED8', marginBottom: 6 },
-  replyText: { fontSize: 15, lineHeight: 22, color: '#0F172A' },
-  metaLine: { fontSize: 12, color: '#64748B', marginTop: 10 },
-  conflictCard: {
-    marginTop: 12,
-    backgroundColor: '#FFFBEB',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    padding: 14,
-  },
-  conflictHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
-  conflictTitle: { fontSize: 14, fontWeight: '700', color: '#92400E' },
-  conflictItem: { marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#FDE68A' },
-  conflictName: { fontSize: 13, fontWeight: '700', color: '#78350F' },
-  conflictReason: { fontSize: 13, color: '#78350F', marginTop: 2 },
-  conflictFix: { fontSize: 13, fontWeight: '600', color: '#1E3A8A', marginTop: 3 },
-  approvalsBlock: { marginTop: 14 },
-  sectionHeading: { fontSize: 14, fontWeight: '700', color: '#0F172A', marginBottom: 8 },
-  approvalCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    padding: 14,
-    marginBottom: 10,
-  },
-  approvalMeta: { fontSize: 11, fontWeight: '600', color: '#64748B', marginBottom: 4 },
-  approvalSummary: { fontSize: 15, fontWeight: '600', color: '#0F172A' },
-  approvalWarn: { fontSize: 12, color: '#B45309', marginTop: 4 },
-  approvalActions: { flexDirection: 'row', gap: 10, marginTop: 12 },
-  rejectBtn: {
+  sheetBackdrop: {
     flex: 1,
-    height: 42,
-    borderRadius: 10,
+    backgroundColor: 'rgba(17, 24, 39, 0.25)',
+    justifyContent: 'flex-end',
+  },
+  sheetCard: {
+    backgroundColor: colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    borderTopLeftRadius: radius.md,
+    borderTopRightRadius: radius.md,
+    padding: 24,
+    gap: 16,
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  sheetTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.onSurface,
+  },
+  sheetCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.xs,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetBody: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.onSurfaceMuted,
+  },
+  sheetActions: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingTop: 4,
+  },
+  sheetSecondaryBtn: {
+    flex: 1,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    flexDirection: 'row',
+    borderColor: colors.border,
+    paddingVertical: 12,
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
   },
-  rejectText: { fontSize: 14, fontWeight: '600', color: '#475569' },
-  approveBtn: {
-    flex: 2,
-    height: 42,
-    borderRadius: 10,
-    backgroundColor: '#16A34A',
-    flexDirection: 'row',
+  sheetSecondaryText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.onSurface,
+  },
+  sheetPrimaryBtn: {
+    flex: 1.3,
+    borderRadius: radius.sm,
+    backgroundColor: colors.primary,
+    paddingVertical: 12,
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
   },
-  approveText: { fontSize: 14, fontWeight: '600', color: '#FFFFFF' },
-  resolvedStatus: { marginTop: 10, fontSize: 12, fontWeight: '600', color: '#15803D' },
+  sheetPrimaryText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.onPrimary,
+  },
 });

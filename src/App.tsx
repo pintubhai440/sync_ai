@@ -127,7 +127,7 @@ const DEPLOY_STEPS = [
 ];
 
 export default function App() {
-  const [backendUrl, setBackendUrl] = useState('https://your-app.up.railway.app');
+  const [backendUrl, setBackendUrl] = useState('https://syncai-production-1b132e52.up.railway.app');
   const [userId, setUserId] = useState('mobile-user-01');
   const [instruction, setInstruction] = useState(
     'Check my schedule today, identify any conflicts, and suggest a 45-minute demo prep slot tomorrow at 11 AM.'
@@ -229,38 +229,44 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+    <div className="min-h-screen bg-white text-[#111827]">
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#E5E7EB]">
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
           <a
             href="#top"
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="flex items-center gap-2.5 text-base font-semibold tracking-tight text-[#111827] whitespace-nowrap shrink-0"
           >
-            TaskPilot
+            <span className="w-7 h-7 rounded-[4px] bg-[#F2EFFF] border border-indigo-200 flex items-center justify-center">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="5.5" cy="8" r="3" stroke="#111827" strokeWidth="1.4" />
+                <circle cx="10.5" cy="8" r="3" stroke="#4F46E5" strokeWidth="1.4" />
+              </svg>
+            </span>
+            <span>Sync AI</span>
           </a>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#575E70]">
             <a
               href="#architecture"
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-[#111827] transition-colors whitespace-nowrap shrink-0"
             >
               Architecture
             </a>
             <a
               href="#deployment"
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-[#111827] transition-colors whitespace-nowrap shrink-0"
             >
               Deployment
             </a>
             <a
               href="#inspector"
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-[#111827] transition-colors whitespace-nowrap shrink-0"
             >
               Inspector
             </a>
             <a
               href="#stack"
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+              className="hover:text-[#111827] transition-colors whitespace-nowrap shrink-0"
             >
               Tech Stack
             </a>
@@ -269,7 +275,7 @@ export default function App() {
           <div className="shrink-0">
             <a
               href="#inspector"
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#4F46E5] rounded-[4px] hover:bg-indigo-700 transition-colors whitespace-nowrap shrink-0"
             >
               <span>Inspect Backend</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -301,35 +307,35 @@ export default function App() {
             </div>
           </div>
 
-          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between">
+          <div className="lg:col-span-5 bg-[#F7F7F8] border border-[#E5E7EB] rounded-[6px] p-6 flex flex-col justify-between">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900 mb-4">
+              <h2 className="text-sm font-semibold text-[#111827] mb-4">
                 Repository Deliverables
               </h2>
-              <div className="divide-y divide-slate-100 text-sm">
+              <div className="divide-y divide-[#E5E7EB] text-sm">
                 <div className="py-3 flex items-start gap-3">
-                  <Smartphone className="w-4 h-4 text-blue-700 mt-0.5 shrink-0" />
+                  <Smartphone className="w-4 h-4 text-[#4F46E5] mt-0.5 shrink-0" />
                   <div>
-                    <p className="font-semibold text-slate-900 font-mono text-xs">/mobile</p>
-                    <p className="text-slate-600 mt-0.5">
-                      React Native Expo app with voice capture, conflict radar, approval queue, and notifications.
+                    <p className="font-semibold text-[#111827] font-mono text-xs">/mobile</p>
+                    <p className="text-[#575E70] mt-0.5">
+                      React Native Expo app with Sync AI onboarding, live Home insights, color-coded calendar, and voice capture.
                     </p>
                   </div>
                 </div>
                 <div className="py-3 flex items-start gap-3">
-                  <Server className="w-4 h-4 text-blue-700 mt-0.5 shrink-0" />
+                  <Server className="w-4 h-4 text-[#4F46E5] mt-0.5 shrink-0" />
                   <div>
-                    <p className="font-semibold text-slate-900 font-mono text-xs">/backend</p>
-                    <p className="text-slate-600 mt-0.5">
-                      FastAPI + LangGraph 6-node graph + Gemini STT + Google Workspace APIs + Dockerfile.
+                    <p className="font-semibold text-[#111827] font-mono text-xs">/backend</p>
+                    <p className="text-[#575E70] mt-0.5">
+                      FastAPI + LangGraph 6-node graph + Gemini STT + parallel Google Workspace APIs + Dockerfile.
                     </p>
                   </div>
                 </div>
                 <div className="py-3 flex items-start gap-3">
-                  <Database className="w-4 h-4 text-blue-700 mt-0.5 shrink-0" />
+                  <Database className="w-4 h-4 text-[#4F46E5] mt-0.5 shrink-0" />
                   <div>
-                    <p className="font-semibold text-slate-900 font-mono text-xs">PostgreSQL Schema</p>
-                    <p className="text-slate-600 mt-0.5">
+                    <p className="font-semibold text-[#111827] font-mono text-xs">PostgreSQL Schema</p>
+                    <p className="text-[#575E70] mt-0.5">
                       7 SQLAlchemy tables persisting users, OAuth tokens, events, tasks, reminders, approvals, and traces.
                     </p>
                   </div>
@@ -337,18 +343,18 @@ export default function App() {
               </div>
             </div>
 
-            <div className="pt-4 mt-4 border-t border-slate-100 text-xs text-slate-500">
-              Notice: AI Studio previews web code only. Run the mobile app via Expo Go and the Python server on Railway.
+            <div className="pt-4 mt-4 border-t border-[#E5E7EB] text-xs text-[#575E70]">
+              Notice: AI Studio previews web code only. Run the Sync AI mobile app via Expo Go and the Python server on Railway.
             </div>
           </div>
         </section>
 
         <section id="architecture" className="space-y-6">
           <div>
-            <h2 className="text-2xl font-bold text-slate-900">
+            <h2 className="text-2xl font-semibold tracking-tight text-[#111827]">
               LangGraph Multi-Agent Pipeline
             </h2>
-            <p className="text-sm text-slate-600 mt-1">
+            <p className="text-sm text-[#575E70] mt-1">
               Every instruction flows through a deterministic stateful graph with millisecond latency tracking.
             </p>
           </div>
@@ -357,12 +363,12 @@ export default function App() {
             {AGENT_NODES.map((node) => (
               <div
                 key={node.name}
-                className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between"
+                className="bg-[#F7F7F8] border border-[#E5E7EB] rounded-[6px] p-5 flex flex-col justify-between"
               >
                 <div>
-                  <p className="text-xs font-mono text-slate-400 tabular-nums">{node.index}</p>
-                  <h3 className="text-sm font-semibold text-slate-900 mt-2">{node.name}</h3>
-                  <p className="text-xs text-slate-600 mt-2 leading-relaxed">{node.role}</p>
+                  <p className="text-xs font-mono text-[#575E70] tabular-nums">{node.index}</p>
+                  <h3 className="text-sm font-semibold text-[#111827] mt-2">{node.name}</h3>
+                  <p className="text-xs text-[#575E70] mt-2 leading-relaxed">{node.role}</p>
                 </div>
               </div>
             ))}
@@ -371,22 +377,22 @@ export default function App() {
 
         <section id="deployment" className="space-y-6">
           <div>
-            <h2 className="text-2xl font-bold text-slate-900">
+            <h2 className="text-2xl font-semibold tracking-tight text-[#111827]">
               GitHub, Railway, and Expo Go Workflow
             </h2>
-            <p className="text-sm text-slate-600 mt-1">
-              Follow these three steps to launch your backend and showcase the live mobile app to judges.
+            <p className="text-sm text-[#575E70] mt-1">
+              Follow these three steps to launch your backend and showcase the live mobile app.
             </p>
           </div>
 
           <div className="grid md:grid-cols-3 gap-6">
             {DEPLOY_STEPS.map((item) => (
-              <div key={item.step} className="bg-white border border-slate-200 rounded-xl p-6">
-                <div className="flex items-center gap-2 text-blue-700 mb-3">
+              <div key={item.step} className="bg-[#F7F7F8] border border-[#E5E7EB] rounded-[6px] p-6">
+                <div className="flex items-center gap-2 text-[#4F46E5] mb-3">
                   <GitBranch className="w-4 h-4" />
-                  <span className="text-sm font-semibold text-slate-900">{item.step}</span>
+                  <span className="text-sm font-semibold text-[#111827]">{item.step}</span>
                 </div>
-                <p className="text-sm text-slate-600 leading-relaxed">{item.detail}</p>
+                <p className="text-sm text-[#575E70] leading-relaxed">{item.detail}</p>
               </div>
             ))}
           </div>
@@ -469,7 +475,7 @@ export default function App() {
                 type="button"
                 onClick={runLiveCoordinator}
                 disabled={busy || !instruction.trim()}
-                className="h-11 px-5 inline-flex items-center justify-center gap-2 text-sm font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="h-11 px-5 inline-flex items-center justify-center gap-2 text-sm font-medium text-white bg-[#4F46E5] rounded-[4px] hover:bg-indigo-700 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Play className="w-4 h-4" />
                 <span>Run Agents</span>

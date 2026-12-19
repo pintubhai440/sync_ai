@@ -10,7 +10,15 @@ import {
   View,
 } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
-import { CheckCircle2, Cloud, Link2, RefreshCw, Server, Unlink } from 'lucide-react-native';
+import {
+  CheckCircle2,
+  Cloud,
+  Link2,
+  RefreshCw,
+  Server,
+  SlidersHorizontal,
+  Unlink,
+} from 'lucide-react-native';
 import { AgentPipelineCard } from '../components/AgentPipelineCard';
 import {
   checkHealth,
@@ -20,9 +28,11 @@ import {
   setBackendUrl,
   syncGoogleWorkspace,
 } from '../services/api';
+import { colors, radius, spacing } from '../theme/tokens';
 import type { AgentRunRecord } from '../types';
 
 interface Props {
+  userName: string;
   googleIntegration: {
     oauth_configured_on_server: boolean;
     connected: boolean;
@@ -31,13 +41,16 @@ interface Props {
   agentRuns: AgentRunRecord[];
   refreshing: boolean;
   onRefresh: () => Promise<void>;
+  onOpenOnboarding: () => void;
 }
 
 export function IntegrationsScreen({
+  userName,
   googleIntegration,
   agentRuns,
   refreshing,
   onRefresh,
+  onOpenOnboarding,
 }: Props) {
   const [urlInput, setUrlInput] = useState('');
   const [serverStatus, setServerStatus] = useState<string | null>(null);
@@ -113,55 +126,49 @@ export function IntegrationsScreen({
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
     >
-      <Text style={styles.title}>Connected Apps & Trace</Text>
-      <Text style={styles.subtitle}>
-        Railway FastAPI endpoint, Google Workspace OAuth, and LangGraph audit log
-      </Text>
-
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <Server size={18} color="#1D4ED8" />
-          <Text style={styles.cardHeading}>Railway / FastAPI Backend URL</Text>
-        </View>
-        <TextInput
-          style={styles.input}
-          value={urlInput}
-          onChangeText={setUrlInput}
-          placeholder="https://your-app.up.railway.app"
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
-        <TouchableOpacity style={styles.primaryBtn} onPress={handleSaveAndTestServer} disabled={busy}>
-          {busy ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Text style={styles.primaryBtnText}>Save & Verify Connection</Text>
-          )}
-        </TouchableOpacity>
-        {serverStatus && <Text style={styles.statusText}>{serverStatus}</Text>}
+      <View>
+        <Text style={styles.title}>Settings &amp; Integrations</Text>
+        <Text style={styles.subtitle}>
+          Connected Workspace apps, Railway FastAPI, and LangGraph audit log
+        </Text>
       </View>
 
+      {/* Profile & Onboarding Card */}
       <View style={styles.card}>
         <View style={styles.cardHeader}>
-          <Cloud size={18} color="#1D4ED8" />
+          <SlidersHorizontal size={16} color={colors.primary} />
+          <Text style={styles.cardHeading}>Profile · {userName}</Text>
+        </View>
+        <Text style={styles.helperText}>
+          Revisit the Welcome setup or connect additional workspace apps anytime.
+        </Text>
+        <TouchableOpacity style={styles.outlineBtn} onPress={onOpenOnboarding}>
+          <Text style={styles.outlineBtnText}>Open Welcome &amp; App Setup</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Google Workspace Card */}
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Cloud size={16} color={colors.primary} />
           <Text style={styles.cardHeading}>Google Workspace (Calendar, Tasks, Gmail)</Text>
         </View>
 
         {googleIntegration.connected ? (
           <View>
             <View style={styles.connectedRow}>
-              <CheckCircle2 size={16} color="#16A34A" />
+              <CheckCircle2 size={15} color={colors.success} />
               <Text style={styles.connectedText}>
                 Connected as {googleIntegration.connected_email || 'Authorized User'}
               </Text>
             </View>
             <View style={styles.rowActions}>
               <TouchableOpacity style={styles.secondaryBtn} onPress={handleSync} disabled={busy}>
-                <RefreshCw size={15} color="#1D4ED8" />
+                <RefreshCw size={14} color={colors.onPrimaryContainer} />
                 <Text style={styles.secondaryBtnText}>Sync Now</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.dangerBtn} onPress={handleDisconnect} disabled={busy}>
-                <Unlink size={15} color="#B91C1C" />
+                <Unlink size={14} color={colors.error} />
                 <Text style={styles.dangerBtnText}>Disconnect</Text>
               </TouchableOpacity>
             </View>
@@ -170,8 +177,8 @@ export function IntegrationsScreen({
           <View>
             <Text style={styles.helperText}>
               {googleIntegration.oauth_configured_on_server
-                ? 'Authorize read/write access so specialized agents can retrieve Calendar events, Gmail alerts, and Google Tasks.'
-                : 'Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Railway variables to enable Google Workspace OAuth.'}
+                ? 'Authorize Calendar, Tasks, and Gmail read-sync for live conflict checks and trip/meeting extraction.'
+                : 'Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on Railway to enable Google OAuth.'}
             </Text>
             <TouchableOpacity
               style={[
@@ -181,25 +188,51 @@ export function IntegrationsScreen({
               onPress={handleConnectGoogle}
               disabled={!googleIntegration.oauth_configured_on_server || busy}
             >
-              <Link2 size={16} color="#FFFFFF" />
+              <Link2 size={15} color={colors.onPrimary} />
               <Text style={styles.primaryBtnText}>Connect Google Account</Text>
             </TouchableOpacity>
           </View>
         )}
       </View>
 
-      <Text style={styles.sectionTitle}>Recent LangGraph Runs ({agentRuns.length})</Text>
+      {/* Railway FastAPI URL Card */}
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Server size={16} color={colors.primary} />
+          <Text style={styles.cardHeading}>FastAPI Backend Endpoint</Text>
+        </View>
+        <TextInput
+          style={styles.input}
+          value={urlInput}
+          onChangeText={setUrlInput}
+          placeholder="https://your-app.up.railway.app"
+          placeholderTextColor={colors.onSurfaceMuted}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        <TouchableOpacity style={styles.primaryBtn} onPress={handleSaveAndTestServer} disabled={busy}>
+          {busy ? (
+            <ActivityIndicator size="small" color={colors.onPrimary} />
+          ) : (
+            <Text style={styles.primaryBtnText}>Save &amp; Verify Connection</Text>
+          )}
+        </TouchableOpacity>
+        {serverStatus && <Text style={styles.statusText}>{serverStatus}</Text>}
+      </View>
+
+      {/* Recent LangGraph Runs */}
+      <Text style={styles.sectionLabel}>RECENT LANGGRAPH RUNS ({agentRuns.length})</Text>
       {agentRuns.length === 0 ? (
         <View style={styles.card}>
           <Text style={styles.helperText}>
-            No agent runs recorded in PostgreSQL yet. Send a text or voice request from the Ask AI tab.
+            No agent runs recorded yet. Send a command from Home to inspect execution timing.
           </Text>
         </View>
       ) : (
         agentRuns.map((run) => (
-          <View key={run.id} style={styles.runCard}>
+          <View key={run.id} style={styles.card}>
             <Text style={styles.runMeta}>
-              Run #{run.id} · {run.input_mode.toUpperCase()} ·{' '}
+              RUN #{run.id} · {run.input_mode.toUpperCase()} ·{' '}
               {new Date(run.created_at).toLocaleString()}
             </Text>
             <Text style={styles.runPrompt}>“{run.user_input}”</Text>
@@ -213,78 +246,165 @@ export function IntegrationsScreen({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAFC' },
-  content: { padding: 16, paddingBottom: 32 },
-  title: { fontSize: 22, fontWeight: '700', color: '#0F172A' },
-  subtitle: { fontSize: 13, color: '#64748B', marginTop: 2, marginBottom: 14 },
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    padding: 16,
-    marginBottom: 12,
+  container: { flex: 1, backgroundColor: colors.background },
+  content: { paddingHorizontal: spacing.page, paddingTop: 4, paddingBottom: 32, gap: 14 },
+  title: {
+    fontSize: 22,
+    lineHeight: 28,
+    letterSpacing: -0.3,
+    fontWeight: '500',
+    color: colors.onSurface,
   },
-  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
-  cardHeading: { fontSize: 15, fontWeight: '700', color: '#0F172A' },
-  input: {
+  subtitle: {
+    fontSize: 12,
+    color: colors.onSurfaceMuted,
+    marginTop: 2,
+  },
+  card: {
+    backgroundColor: colors.surfaceSubtle,
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 10,
+    borderColor: colors.border,
+    padding: 16,
+    gap: 10,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  cardHeading: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.onSurface,
+  },
+  helperText: {
+    fontSize: 13,
+    color: colors.onSurfaceMuted,
+    lineHeight: 19,
+  },
+  outlineBtn: {
+    height: 40,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  outlineBtnText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.onSurface,
+  },
+  input: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
     paddingHorizontal: 12,
     height: 44,
-    fontSize: 14,
-    color: '#0F172A',
-    marginBottom: 10,
+    fontSize: 13,
+    color: colors.onSurface,
   },
   primaryBtn: {
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: '#1D4ED8',
+    height: 42,
+    borderRadius: radius.sm,
+    backgroundColor: colors.primary,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
   },
-  disabledBtn: { backgroundColor: '#94A3B8' },
-  primaryBtnText: { fontSize: 14, fontWeight: '600', color: '#FFFFFF' },
-  statusText: { marginTop: 10, fontSize: 13, color: '#1E3A8A', fontWeight: '500' },
-  helperText: { fontSize: 13, color: '#475569', lineHeight: 19, marginBottom: 12 },
-  connectedRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
-  connectedText: { fontSize: 14, fontWeight: '600', color: '#15803D' },
-  rowActions: { flexDirection: 'row', gap: 10 },
+  disabledBtn: {
+    backgroundColor: colors.onSurfaceMuted,
+  },
+  primaryBtnText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.onPrimary,
+  },
+  statusText: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: colors.onPrimaryContainer,
+  },
+  connectedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.successContainer,
+    borderWidth: 1,
+    borderColor: colors.successBorder,
+    borderRadius: radius.xs,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 10,
+  },
+  connectedText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.onSuccessContainer,
+    flex: 1,
+  },
+  rowActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
   secondaryBtn: {
     flex: 1,
-    height: 40,
-    borderRadius: 10,
-    backgroundColor: '#EFF6FF',
+    height: 38,
+    borderRadius: radius.sm,
+    backgroundColor: colors.primaryContainer,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
-  secondaryBtnText: { fontSize: 13, fontWeight: '600', color: '#1D4ED8' },
+  secondaryBtnText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.onPrimaryContainer,
+  },
   dangerBtn: {
     flex: 1,
-    height: 40,
-    borderRadius: 10,
-    backgroundColor: '#FEF2F2',
+    height: 38,
+    borderRadius: radius.sm,
+    backgroundColor: colors.errorContainer,
+    borderWidth: 1,
+    borderColor: colors.errorBorder,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
   },
-  dangerBtnText: { fontSize: 13, fontWeight: '600', color: '#B91C1C' },
-  sectionTitle: { fontSize: 16, fontWeight: '700', color: '#0F172A', marginTop: 6, marginBottom: 10 },
-  runCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    padding: 14,
-    marginBottom: 12,
+  dangerBtnText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.error,
   },
-  runMeta: { fontSize: 11, fontWeight: '600', color: '#64748B', fontVariant: ['tabular-nums'] },
-  runPrompt: { fontSize: 14, fontWeight: '600', color: '#0F172A', marginTop: 4 },
-  runPlan: { fontSize: 13, color: '#475569', marginTop: 4 },
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.4,
+    color: colors.onSurfaceMuted,
+    marginTop: 4,
+  },
+  runMeta: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.onSurfaceMuted,
+    fontVariant: ['tabular-nums'],
+  },
+  runPrompt: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.onSurface,
+  },
+  runPlan: {
+    fontSize: 12,
+    color: colors.onSurfaceMuted,
+  },
 });

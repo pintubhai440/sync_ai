@@ -8,31 +8,31 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Bell, Check, CheckSquare, Clock, ShieldCheck, X } from 'lucide-react-native';
-import { decideApproval, updateTaskStatus } from '../services/api';
+import { AlertTriangle, Check, ShieldCheck, X } from 'lucide-react-native';
+import { decideApproval } from '../services/api';
 import { scheduleLocalReminderNotification } from '../services/notifications';
-import type { PendingApprovalItem, ReminderRecord, TaskRecord } from '../types';
+import { colors, radius, spacing } from '../theme/tokens';
+import type { PendingApprovalItem, ScheduleEventItem } from '../types';
 
 interface Props {
   approvals: PendingApprovalItem[];
-  tasks: TaskRecord[];
-  reminders: ReminderRecord[];
+  events: ScheduleEventItem[];
   refreshing: boolean;
   onRefresh: () => Promise<void>;
 }
 
 export function ApprovalsTasksScreen({
   approvals,
-  tasks,
-  reminders,
+  events,
   refreshing,
   onRefresh,
 }: Props) {
-  const [segment, setSegment] = useState<'approvals' | 'tasks' | 'reminders'>('approvals');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const pendingCount = approvals.filter((a) => a.status === 'pending').length;
+  const pending = approvals.filter((a) => a.status === 'pending');
+  const history = approvals.filter((a) => a.status !== 'pending');
+  const conflicts = events.filter((e) => e.has_conflict);
 
   const handleDecision = async (id: number, decision: 'approve' | 'reject') => {
     setBusyId(id);
@@ -50,58 +50,17 @@ export function ApprovalsTasksScreen({
     }
   };
 
-  const handleCycleTask = async (task: TaskRecord) => {
-    const nextStatus =
-      task.status === 'pending'
-        ? 'in_progress'
-        : task.status === 'in_progress'
-        ? 'completed'
-        : 'pending';
-    setBusyId(task.id);
-    try {
-      await updateTaskStatus(task.id, nextStatus);
-      await onRefresh();
-    } finally {
-      setBusyId(null);
-    }
-  };
-
   return (
     <ScrollView
       style={styles.container}
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
     >
-      <Text style={styles.title}>Approvals & Progress</Text>
-      <Text style={styles.subtitle}>
-        {pendingCount} pending approval(s) · {tasks.length} tasks · {reminders.length} reminders
-      </Text>
-
-      <View style={styles.segmentedBar}>
-        <TouchableOpacity
-          style={[styles.segBtn, segment === 'approvals' && styles.segBtnActive]}
-          onPress={() => setSegment('approvals')}
-        >
-          <Text style={[styles.segText, segment === 'approvals' && styles.segTextActive]}>
-            Approvals ({pendingCount})
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.segBtn, segment === 'tasks' && styles.segBtnActive]}
-          onPress={() => setSegment('tasks')}
-        >
-          <Text style={[styles.segText, segment === 'tasks' && styles.segTextActive]}>
-            Tasks ({tasks.length})
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.segBtn, segment === 'reminders' && styles.segBtnActive]}
-          onPress={() => setSegment('reminders')}
-        >
-          <Text style={[styles.segText, segment === 'reminders' && styles.segTextActive]}>
-            Reminders ({reminders.length})
-          </Text>
-        </TouchableOpacity>
+      <View>
+        <Text style={styles.title}>Schedule &amp; Approvals</Text>
+        <Text style={styles.subtitle}>
+          {pending.length} awaiting consent · {conflicts.length} conflict alert(s)
+        </Text>
       </View>
 
       {errorMsg && (
@@ -110,139 +69,103 @@ export function ApprovalsTasksScreen({
         </View>
       )}
 
-      {segment === 'approvals' && (
-        <View>
-          {approvals.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <ShieldCheck size={28} color="#94A3B8" />
-              <Text style={styles.emptyTitle}>No approvals in queue</Text>
-              <Text style={styles.emptyText}>
-                Whenever specialized agents propose a calendar change, task, or reminder, it waits here for your consent.
-              </Text>
+      {conflicts.length > 0 && (
+        <View style={styles.sectionBlock}>
+          <Text style={styles.sectionLabel}>CONFLICT RADAR</Text>
+          {conflicts.map((ev) => (
+            <View key={ev.id} style={styles.conflictCard}>
+              <View style={styles.conflictHead}>
+                <AlertTriangle size={15} color={colors.warning} />
+                <Text style={styles.conflictTitle}>{ev.title}</Text>
+              </View>
+              <Text style={styles.conflictReason}>{ev.conflict_reason}</Text>
             </View>
-          ) : (
-            approvals.map((item) => {
-              const isPending = item.status === 'pending';
-              const isBusy = busyId === item.id;
-              return (
-                <View key={item.id} style={styles.card}>
-                  <Text style={styles.metaText}>
-                    {item.agent_name} · {item.priority.toUpperCase()} · {item.status.toUpperCase()}
-                  </Text>
-                  <Text style={styles.cardTitle}>{item.summary}</Text>
-                  {!!item.conflict_warning && (
-                    <Text style={styles.warnText}>{item.conflict_warning}</Text>
-                  )}
-                  {!!item.execution_result && (
-                    <Text style={styles.execText}>{item.execution_result}</Text>
-                  )}
-
-                  {isPending && (
-                    <View style={styles.actionRow}>
-                      <TouchableOpacity
-                        style={styles.rejectBtn}
-                        onPress={() => handleDecision(item.id, 'reject')}
-                        disabled={isBusy}
-                      >
-                        <X size={16} color="#475569" />
-                        <Text style={styles.rejectLabel}>Reject</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.approveBtn}
-                        onPress={() => handleDecision(item.id, 'approve')}
-                        disabled={isBusy}
-                      >
-                        {isBusy ? (
-                          <ActivityIndicator size="small" color="#FFFFFF" />
-                        ) : (
-                          <>
-                            <Check size={16} color="#FFFFFF" />
-                            <Text style={styles.approveLabel}>Approve</Text>
-                          </>
-                        )}
-                      </TouchableOpacity>
-                    </View>
-                  )}
-                </View>
-              );
-            })
-          )}
+          ))}
         </View>
       )}
 
-      {segment === 'tasks' && (
-        <View>
-          {tasks.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <CheckSquare size={28} color="#94A3B8" />
-              <Text style={styles.emptyTitle}>No tasks tracked yet</Text>
-              <Text style={styles.emptyText}>
-                Approve a task proposal from the Coordinator Agent or sync Google Tasks.
-              </Text>
-            </View>
-          ) : (
-            tasks.map((task) => (
-              <TouchableOpacity
-                key={task.id}
-                style={styles.card}
-                onPress={() => handleCycleTask(task)}
-                disabled={busyId === task.id}
+      <View style={styles.sectionBlock}>
+        <Text style={styles.sectionLabel}>PENDING HUMAN-IN-THE-LOOP APPROVALS</Text>
+        {pending.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <ShieldCheck size={26} color={colors.onSurfaceMuted} />
+            <Text style={styles.emptyTitle}>All caught up</Text>
+            <Text style={styles.emptyText}>
+              Any calendar change, task, or reminder proposed by Sync AI waits here for your consent.
+            </Text>
+          </View>
+        ) : (
+          pending.map((item) => {
+            const isBusy = busyId === item.id;
+            return (
+              <View key={item.id} style={styles.approvalCard}>
+                <Text style={styles.metaText}>
+                  {item.agent_name} · {item.priority.toUpperCase()}
+                </Text>
+                <Text style={styles.cardTitle}>{item.summary}</Text>
+                {!!item.conflict_warning && (
+                  <Text style={styles.warnText}>{item.conflict_warning}</Text>
+                )}
+                <View style={styles.actionRow}>
+                  <TouchableOpacity
+                    style={styles.rejectBtn}
+                    onPress={() => handleDecision(item.id, 'reject')}
+                    disabled={isBusy}
+                  >
+                    <X size={15} color={colors.onSurfaceMuted} />
+                    <Text style={styles.rejectLabel}>Reject</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.approveBtn}
+                    onPress={() => handleDecision(item.id, 'approve')}
+                    disabled={isBusy}
+                  >
+                    {isBusy ? (
+                      <ActivityIndicator size="small" color={colors.onPrimary} />
+                    ) : (
+                      <>
+                        <Check size={15} color={colors.onPrimary} />
+                        <Text style={styles.approveLabel}>Approve &amp; Execute</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </View>
+            );
+          })
+        )}
+      </View>
+
+      {history.length > 0 && (
+        <View style={styles.sectionBlock}>
+          <Text style={styles.sectionLabel}>RECENT DECISIONS</Text>
+          <View style={styles.historyBox}>
+            {history.slice(0, 12).map((item, idx) => (
+              <View
+                key={item.id}
+                style={[styles.historyRow, idx < Math.min(history.length, 12) - 1 && styles.rowBorder]}
               >
-                <View style={styles.taskTop}>
-                  <Text style={styles.metaText}>
-                    {task.priority.toUpperCase()} · {task.source_app.replace('_', ' ')}
+                <View style={styles.historyTop}>
+                  <Text style={styles.historyTitle} numberOfLines={1}>
+                    {item.summary}
                   </Text>
                   <Text
                     style={[
-                      styles.statusLabel,
-                      task.status === 'completed' && styles.statusCompleted,
+                      styles.historyStatus,
+                      item.status === 'rejected'
+                        ? { color: colors.error }
+                        : { color: colors.success },
                     ]}
                   >
-                    {task.status.replace('_', ' ').toUpperCase()}
+                    {item.status.toUpperCase()}
                   </Text>
                 </View>
-                <Text
-                  style={[
-                    styles.cardTitle,
-                    task.status === 'completed' && styles.completedStrike,
-                  ]}
-                >
-                  {task.title}
-                </Text>
-                {!!task.description && (
-                  <Text style={styles.descText}>{task.description}</Text>
+                {!!item.execution_result && (
+                  <Text style={styles.historyNote}>{item.execution_result}</Text>
                 )}
-                <Text style={styles.tapHint}>Tap to advance task status</Text>
-              </TouchableOpacity>
-            ))
-          )}
-        </View>
-      )}
-
-      {segment === 'reminders' && (
-        <View>
-          {reminders.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Bell size={28} color="#94A3B8" />
-              <Text style={styles.emptyTitle}>No reminders scheduled</Text>
-              <Text style={styles.emptyText}>
-                Ask the Coordinator to set a reminder and approve it to schedule a local mobile alert.
-              </Text>
-            </View>
-          ) : (
-            reminders.map((rem) => (
-              <View key={rem.id} style={styles.card}>
-                <View style={styles.remRow}>
-                  <Clock size={15} color="#1D4ED8" />
-                  <Text style={styles.remTime}>
-                    {new Date(rem.remind_at).toLocaleString()} · {rem.channel.replace('_', ' ')}
-                  </Text>
-                </View>
-                <Text style={styles.cardTitle}>{rem.title}</Text>
-                <Text style={styles.metaText}>Status: {rem.status.toUpperCase()}</Text>
               </View>
-            ))
-          )}
+            ))}
+          </View>
         </View>
       )}
     </ScrollView>
@@ -250,88 +173,168 @@ export function ApprovalsTasksScreen({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAFC' },
-  content: { padding: 16, paddingBottom: 32 },
-  title: { fontSize: 22, fontWeight: '700', color: '#0F172A' },
-  subtitle: { fontSize: 13, color: '#64748B', marginTop: 2, fontVariant: ['tabular-nums'] },
-  segmentedBar: {
-    flexDirection: 'row',
-    backgroundColor: '#E2E8F0',
-    borderRadius: 12,
-    padding: 4,
-    marginTop: 14,
-    marginBottom: 14,
+  container: { flex: 1, backgroundColor: colors.background },
+  content: { paddingHorizontal: spacing.page, paddingTop: 4, paddingBottom: 32, gap: 18 },
+  title: {
+    fontSize: 22,
+    lineHeight: 28,
+    letterSpacing: -0.3,
+    fontWeight: '500',
+    color: colors.onSurface,
   },
-  segBtn: {
-    flex: 1,
-    paddingVertical: 9,
-    borderRadius: 9,
-    alignItems: 'center',
+  subtitle: {
+    fontSize: 12,
+    color: colors.onSurfaceMuted,
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
   },
-  segBtnActive: { backgroundColor: '#FFFFFF' },
-  segText: { fontSize: 12, fontWeight: '600', color: '#475569' },
-  segTextActive: { color: '#0F172A' },
   errorBox: {
-    backgroundColor: '#FEF2F2',
-    borderRadius: 12,
+    backgroundColor: colors.errorContainer,
+    borderWidth: 1,
+    borderColor: colors.errorBorder,
+    borderRadius: radius.sm,
     padding: 12,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: '#FECACA',
   },
-  errorText: { fontSize: 13, color: '#B91C1C' },
-  emptyCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+  errorText: { fontSize: 13, color: colors.error },
+  sectionBlock: { gap: 10 },
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.4,
+    color: colors.onSurfaceMuted,
+  },
+  conflictCard: {
+    backgroundColor: colors.warningContainer,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    padding: 28,
+    borderColor: colors.warningBorder,
+    borderRadius: radius.sm,
+    padding: 12,
+    gap: 4,
+  },
+  conflictHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  conflictTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.onWarningContainer,
+  },
+  conflictReason: {
+    fontSize: 12,
+    color: colors.onWarningContainer,
+  },
+  emptyCard: {
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    padding: 26,
     alignItems: 'center',
   },
-  emptyTitle: { fontSize: 16, fontWeight: '700', color: '#0F172A', marginTop: 10 },
-  emptyText: { fontSize: 13, color: '#64748B', textAlign: 'center', marginTop: 6, lineHeight: 19 },
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    padding: 14,
-    marginBottom: 10,
+  emptyTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.onSurface,
+    marginTop: 10,
   },
-  metaText: { fontSize: 11, fontWeight: '600', color: '#64748B', marginBottom: 4 },
-  cardTitle: { fontSize: 15, fontWeight: '600', color: '#0F172A' },
-  warnText: { fontSize: 12, color: '#B45309', marginTop: 4 },
-  execText: { fontSize: 12, color: '#15803D', marginTop: 6, fontWeight: '500' },
-  actionRow: { flexDirection: 'row', gap: 10, marginTop: 12 },
+  emptyText: {
+    fontSize: 13,
+    color: colors.onSurfaceMuted,
+    textAlign: 'center',
+    marginTop: 6,
+    lineHeight: 19,
+  },
+  approvalCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    padding: 14,
+    gap: 6,
+  },
+  metaText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.onSurfaceMuted,
+  },
+  cardTitle: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: colors.onSurface,
+  },
+  warnText: {
+    fontSize: 12,
+    color: colors.onWarningContainer,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 6,
+  },
   rejectBtn: {
     flex: 1,
-    height: 40,
-    borderRadius: 10,
+    height: 38,
+    borderRadius: radius.sm,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: colors.border,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
   },
-  rejectLabel: { fontSize: 13, fontWeight: '600', color: '#475569' },
+  rejectLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.onSurfaceMuted,
+  },
   approveBtn: {
     flex: 1.5,
-    height: 40,
-    borderRadius: 10,
-    backgroundColor: '#16A34A',
+    height: 38,
+    borderRadius: radius.sm,
+    backgroundColor: colors.primary,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
   },
-  approveLabel: { fontSize: 13, fontWeight: '600', color: '#FFFFFF' },
-  taskTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  statusLabel: { fontSize: 11, fontWeight: '700', color: '#1D4ED8' },
-  statusCompleted: { color: '#16A34A' },
-  completedStrike: { textDecorationLine: 'line-through', color: '#64748B' },
-  descText: { fontSize: 13, color: '#475569', marginTop: 4 },
-  tapHint: { fontSize: 11, color: '#94A3B8', marginTop: 8 },
-  remRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
-  remTime: { fontSize: 12, color: '#1D4ED8', fontWeight: '600', fontVariant: ['tabular-nums'] },
+  approveLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.onPrimary,
+  },
+  historyBox: {
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: colors.border,
+  },
+  historyRow: {
+    paddingVertical: 12,
+    gap: 3,
+  },
+  rowBorder: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  historyTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  historyTitle: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.onSurface,
+  },
+  historyStatus: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  historyNote: {
+    fontSize: 12,
+    color: colors.onSurfaceMuted,
+  },
 });

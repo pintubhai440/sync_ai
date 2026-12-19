@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { CheckCircle2, Clock, MinusCircle } from 'lucide-react-native';
+import { colors, radius } from '../theme/tokens';
 import type { AgentTraceStep } from '../types';
 
 interface Props {
@@ -12,7 +13,7 @@ export function AgentPipelineCard({ trace }: Props) {
 
   return (
     <View style={styles.card}>
-      <Text style={styles.header}>Multi-Agent Execution Trace</Text>
+      <Text style={styles.header}>LANGGRAPH EXECUTION TRACE</Text>
       {trace.map((step, index) => {
         const isSkipped = step.status === 'skipped';
         return (
@@ -22,16 +23,16 @@ export function AgentPipelineCard({ trace }: Props) {
           >
             <View style={styles.iconWrap}>
               {isSkipped ? (
-                <MinusCircle size={18} color="#94A3B8" />
+                <MinusCircle size={16} color={colors.onSurfaceMuted} />
               ) : (
-                <CheckCircle2 size={18} color="#16A34A" />
+                <CheckCircle2 size={16} color={colors.success} />
               )}
             </View>
             <View style={styles.body}>
               <View style={styles.topLine}>
                 <Text style={styles.agentName}>{step.agent}</Text>
                 <View style={styles.durationWrap}>
-                  <Clock size={12} color="#64748B" />
+                  <Clock size={11} color={colors.onSurfaceMuted} />
                   <Text style={styles.durationText}>{step.duration_ms} ms</Text>
                 </View>
               </View>
@@ -46,27 +47,27 @@ export function AgentPipelineCard({ trace }: Props) {
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+    backgroundColor: colors.surfaceSubtle,
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    padding: 16,
+    borderColor: colors.border,
+    padding: 14,
     marginTop: 12,
   },
   header: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#0F172A',
-    marginBottom: 12,
-    letterSpacing: 0.2,
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.onSurfaceMuted,
+    marginBottom: 10,
+    letterSpacing: 0.4,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    paddingBottom: 12,
-    marginBottom: 12,
+    paddingBottom: 10,
+    marginBottom: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: colors.border,
   },
   lastRow: {
     paddingBottom: 0,
@@ -84,12 +85,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 3,
+    marginBottom: 2,
   },
   agentName: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
-    color: '#0F172A',
+    color: colors.onSurface,
   },
   durationWrap: {
     flexDirection: 'row',
@@ -97,13 +98,13 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   durationText: {
-    fontSize: 12,
-    color: '#64748B',
+    fontSize: 11,
+    color: colors.onSurfaceMuted,
     fontVariant: ['tabular-nums'],
   },
   summary: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: '#475569',
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.onSurfaceMuted,
   },
 });
