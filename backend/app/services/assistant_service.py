@@ -18,7 +18,7 @@ from app.schemas import (
 from app.services.gemini_client import GeminiNotConfiguredError, generate_structured_json
 from app.services.google_workspace import (
     create_google_calendar_event,
-    fetch_google_workspace_context,
+    fetch_live_google_context,
     invalidate_google_context_cache,
 )
 
@@ -269,10 +269,12 @@ def analyze_screen_text(db: Session, req: AssistantAnalyzeRequest) -> AssistantA
     google_conflict: ConflictDetail | None = None
     if conflicting_db_event is None:
         try:
-            g_ctx = fetch_google_workspace_context(db, req.user_id)
+            g_ctx = fetch_live_google_context(db, req.user_id)
             for g_ev in g_ctx.get("calendar_events", []):
-                g_s = _parse_iso(g_ev.get("start"), tz)
-                g_e = _parse_iso(g_ev.get("end"), tz)
+                if "error" in g_ev:
+                    continue
+                g_s = _parse_iso(g_ev.get("start_time") or g_ev.get("start"), tz)
+                g_e = _parse_iso(g_ev.get("end_time") or g_ev.get("end"), tz)
                 if g_s and g_e:
                     busy_windows.append((_as_utc(g_s), _as_utc(g_e)))
                     if _as_utc(g_s) < new_end_utc and _as_utc(g_e) > new_start_utc and not google_conflict:
