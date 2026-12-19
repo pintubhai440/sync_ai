@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "TaskPilot AI Coordinator",
+    "slug": "taskpilot-ai-coordinator",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "taskagent",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Record voice instructions for your Personal AI Task Coordinator."
+      }
+    },
+    "android": {
+      "package": "com.taskpilot.coordinator",
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.POST_NOTIFICATIONS"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "color": "#1D4ED8"
+        }
+      ]
+    ]
+  }
+}

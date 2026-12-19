@@ -1,0 +1,6 @@
+{
+  "name": "TaskPilot AI Coordinator",
+  "description": "Personal AI Task Coordination Agent with React Native Expo mobile app, FastAPI LangGraph multi-agent backend, PostgreSQL persistence, and Google Workspace OAuth.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
