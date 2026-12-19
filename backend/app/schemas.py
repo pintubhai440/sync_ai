@@ -61,3 +61,57 @@ class AgentTraceStep(BaseModel):
     duration_ms: int
     summary: str
     details: dict[str, Any] = Field(default_factory=dict)
+
+
+class AssistantAnalyzeRequest(BaseModel):
+    user_id: str = Field(default="mobile-user-01", min_length=1, max_length=64)
+    raw_text: str = Field(min_length=1, max_length=8000)
+    current_timestamp: str | None = None
+    timezone: str = Field(default="Asia/Kolkata", max_length=64)
+
+
+class ExtractedEventPayload(BaseModel):
+    title: str
+    date: str
+    start_time: str
+    end_time: str
+    venue: str = ""
+    confidence: float = 0.85
+
+
+class ConflictDetail(BaseModel):
+    event_id: int
+    title: str
+    start_time: str
+    end_time: str
+    reason: str
+
+
+class SuggestedSlot(BaseModel):
+    start_time: str
+    end_time: str
+    label: str
+
+
+class AssistantAnalyzeResponse(BaseModel):
+    approval_id: int
+    status: str
+    extracted_event: ExtractedEventPayload
+    has_conflict: bool
+    conflict: ConflictDetail | None = None
+    suggested_slot: SuggestedSlot | None = None
+    prompt_message: str
+
+
+class ModifiedEventInput(BaseModel):
+    title: str | None = None
+    start_time: str | None = None
+    end_time: str | None = None
+    venue: str | None = None
+
+
+class AssistantCommitRequest(BaseModel):
+    approval_id: int
+    user_id: str | None = None
+    action: Literal["add", "postpone_existing", "reschedule_new", "keep_both", "dismiss"]
+    modified_event: ModifiedEventInput | None = None

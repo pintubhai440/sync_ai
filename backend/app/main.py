@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.agents.graph import run_coordination_pipeline
 from app.config import get_settings
-from app.db import Base, engine, get_db
+from app.db import Base, engine, ensure_schema_columns, get_db
+from app.routes.assistant import router as assistant_router
 from app.models import (
     AgentRun,
     OAuthConnection,
@@ -44,6 +45,7 @@ from app.services.google_workspace import (
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     Base.metadata.create_all(bind=engine)
+    ensure_schema_columns(engine)
     yield
 
 
@@ -62,6 +64,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(assistant_router)
 
 
 def _ensure_user(db: Session, user_id: str, email: str | None = None, name: str | None = None) -> User:

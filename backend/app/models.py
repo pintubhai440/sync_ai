@@ -62,6 +62,7 @@ class ScheduleEvent(Base):
     external_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     has_conflict: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     conflict_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="confirmed")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
@@ -87,6 +88,8 @@ class PendingApproval(Base):
     action_type: Mapped[str] = mapped_column(String(64), nullable=False)
     summary: Mapped[str] = mapped_column(String(255), nullable=False)
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    raw_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    conflict_event_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     conflict_warning: Mapped[str] = mapped_column(Text, nullable=False, default="")
     priority: Mapped[str] = mapped_column(String(16), nullable=False, default="medium")
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")

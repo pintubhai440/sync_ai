@@ -1,5 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { CoordinateResponse, DashboardResponse } from '../types';
+import type {
+  AssistantAnalyzeResponse,
+  AssistantCommitAction,
+  CoordinateResponse,
+  DashboardResponse,
+  ModifiedEventInput,
+} from '../types';
 
 const STORAGE_URL_KEY = 'taskpilot_backend_url';
 const STORAGE_USER_KEY = 'taskpilot_user_id';
@@ -232,5 +238,44 @@ export async function disconnectGoogleWorkspace(): Promise<void> {
   const userId = await getUserId();
   await requestJson(`/api/integrations/google/disconnect?user_id=${encodeURIComponent(userId)}`, {
     method: 'POST',
+  });
+}
+
+export async function analyzeAssistantScreen(
+  rawText: string,
+  currentTimestamp?: string
+): Promise<AssistantAnalyzeResponse> {
+  const userId = await getUserId();
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+  return requestJson('/api/assistant/analyze', {
+    method: 'POST',
+    body: JSON.stringify({
+      user_id: userId,
+      raw_text: rawText,
+      current_timestamp: currentTimestamp || new Date().toISOString(),
+      timezone,
+    }),
+  });
+}
+
+export async function commitAssistantProposal(
+  approvalId: number,
+  action: AssistantCommitAction,
+  modifiedEvent?: ModifiedEventInput
+): Promise<{
+  approval_id: number;
+  status: string;
+  action: string;
+  message: string;
+}> {
+  const userId = await getUserId();
+  return requestJson('/api/assistant/commit', {
+    method: 'POST',
+    body: JSON.stringify({
+      approval_id: approvalId,
+      user_id: userId,
+      action,
+      modified_event: modifiedEvent,
+    }),
   });
 }

@@ -13,10 +13,12 @@ import * as WebBrowser from 'expo-web-browser';
 import {
   CheckCircle2,
   Cloud,
+  Layers,
   Link2,
   RefreshCw,
   Server,
   SlidersHorizontal,
+  Sparkles,
   Unlink,
 } from 'lucide-react-native';
 import { AgentPipelineCard } from '../components/AgentPipelineCard';
@@ -28,6 +30,14 @@ import {
   setBackendUrl,
   syncGoogleWorkspace,
 } from '../services/api';
+import {
+  checkFloatingPermissions,
+  openAccessibilityPermissionSettings,
+  openOverlayPermissionSettings,
+  startFloatingBubble,
+  stopFloatingBubble,
+  type FloatingPermissionsState,
+} from '../services/floatingAssistant';
 import { colors, radius, spacing } from '../theme/tokens';
 import type { AgentRunRecord } from '../types';
 
@@ -42,6 +52,7 @@ interface Props {
   refreshing: boolean;
   onRefresh: () => Promise<void>;
   onOpenOnboarding: () => void;
+  onTestFloatingAssistant: (sampleText: string) => void;
 }
 
 export function IntegrationsScreen({
@@ -51,13 +62,28 @@ export function IntegrationsScreen({
   refreshing,
   onRefresh,
   onOpenOnboarding,
+  onTestFloatingAssistant,
 }: Props) {
   const [urlInput, setUrlInput] = useState('');
   const [serverStatus, setServerStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [floatingPerms, setFloatingPerms] = useState<FloatingPermissionsState>({
+    available: false,
+    overlay: false,
+    accessibility: false,
+    running: false,
+  });
+  const [floatingNote, setFloatingNote] = useState<string | null>(null);
+  const [sampleText, setSampleText] = useState('Meet at the venue tomorrow at 10:40 AM');
+
+  const refreshFloatingPerms = async () => {
+    const state = await checkFloatingPermissions();
+    setFloatingPerms(state);
+  };
 
   useEffect(() => {
     getBackendUrl().then(setUrlInput);
+    void refreshFloatingPerms();
   }, []);
 
   const handleSaveAndTestServer = async () => {
@@ -144,6 +170,107 @@ export function IntegrationsScreen({
         </Text>
         <TouchableOpacity style={styles.outlineBtn} onPress={onOpenOnboarding}>
           <Text style={styles.outlineBtnText}>Open Welcome &amp; App Setup</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Floating AI Assistant Overlay Card */}
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Layers size={16} color={colors.primary} />
+          <Text style={styles.cardHeading}>Floating Assistant (Android Overlay)</Text>
+        </View>
+        <Text style={styles.helperText}>
+          Floats a draggable Sync AI bubble over apps like WhatsApp. Reads visible screen text only when you explicitly tap it.
+        </Text>
+
+        {floatingPerms.available ? (
+          <>
+            <View style={styles.permRow}>
+              <Text style={styles.permLabel}>
+                Display over apps: {floatingPerms.overlay ? 'Granted' : 'Required'}
+              </Text>
+              {!floatingPerms.overlay && (
+                <TouchableOpacity style={styles.miniBtn} onPress={openOverlayPermissionSettings}>
+                  <Text style={styles.miniBtnText}>Grant</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+            <View style={styles.permRow}>
+              <Text style={styles.permLabel}>
+                Screen Reader: {floatingPerms.accessibility ? 'Enabled' : 'Required'}
+              </Text>
+              {!floatingPerms.accessibility && (
+                <TouchableOpacity
+                  style={styles.miniBtn}
+                  onPress={openAccessibilityPermissionSettings}
+                >
+                  <Text style={styles.miniBtnText}>Enable</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <View style={styles.rowActions}>
+              <TouchableOpacity
+                style={floatingPerms.running ? styles.dangerBtn : styles.primaryBtnFlex}
+                onPress={async () => {
+                  setFloatingNote(null);
+                  try {
+                    if (floatingPerms.running) {
+                      await stopFloatingBubble();
+                      setFloatingNote('Floating bubble stopped.');
+                    } else {
+                      await startFloatingBubble();
+                      setFloatingNote('Floating bubble started over other apps.');
+                    }
+                    await refreshFloatingPerms();
+                  } catch (err) {
+                    setFloatingNote(err instanceof Error ? err.message : 'Could not toggle bubble.');
+                  }
+                }}
+              >
+                <Text
+                  style={
+                    floatingPerms.running ? styles.dangerBtnText : styles.primaryBtnText
+                  }
+                >
+                  {floatingPerms.running ? 'Stop Floating Bubble' : 'Start Floating Bubble'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.secondaryBtn}
+                onPress={() => void refreshFloatingPerms()}
+              >
+                <RefreshCw size={14} color={colors.onPrimaryContainer} />
+                <Text style={styles.secondaryBtnText}>Refresh</Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        ) : (
+          <Text style={styles.noteBanner}>
+            System-wide Android bubble activates inside the EAS APK build. You can preview the live HITL card below right now.
+          </Text>
+        )}
+
+        {!!floatingNote && <Text style={styles.statusText}>{floatingNote}</Text>}
+
+        <View style={styles.simDivider} />
+        <TextInput
+          style={styles.input}
+          value={sampleText}
+          onChangeText={setSampleText}
+          placeholder="Sample message text..."
+          placeholderTextColor={colors.onSurfaceMuted}
+        />
+        <TouchableOpacity
+          style={styles.outlineBtn}
+          onPress={() => {
+            if (sampleText.trim()) onTestFloatingAssistant(sampleText.trim());
+          }}
+        >
+          <View style={styles.cardHeader}>
+            <Sparkles size={14} color={colors.primary} />
+            <Text style={styles.outlineBtnText}>Test Floating Approval Card</Text>
+          </View>
         </TouchableOpacity>
       </View>
 
@@ -406,5 +533,57 @@ const styles = StyleSheet.create({
   runPlan: {
     fontSize: 12,
     color: colors.onSurfaceMuted,
+  },
+  permRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.xs,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  permLabel: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: colors.onSurface,
+  },
+  miniBtn: {
+    backgroundColor: colors.primaryContainer,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    borderRadius: radius.xs,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  miniBtnText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.onPrimaryContainer,
+  },
+  primaryBtnFlex: {
+    flex: 1.5,
+    height: 38,
+    borderRadius: radius.sm,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  noteBanner: {
+    fontSize: 12,
+    color: colors.onSurfaceMuted,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.xs,
+    padding: 10,
+    lineHeight: 17,
+  },
+  simDivider: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    marginTop: 2,
   },
 });

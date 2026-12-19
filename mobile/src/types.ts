@@ -97,3 +97,50 @@ export interface DashboardResponse {
   approvals: PendingApprovalItem[];
   agent_runs: AgentRunRecord[];
 }
+
+export interface ExtractedEventPayload {
+  title: string;
+  date: string;
+  start_time: string;
+  end_time: string;
+  venue: string;
+  confidence: number;
+}
+
+export interface ConflictDetail {
+  event_id: number;
+  title: string;
+  start_time: string;
+  end_time: string;
+  reason: string;
+}
+
+export interface SuggestedSlot {
+  start_time: string;
+  end_time: string;
+  label: string;
+}
+
+export interface AssistantAnalyzeResponse {
+  approval_id: number;
+  status: string;
+  extracted_event: ExtractedEventPayload;
+  has_conflict: boolean;
+  conflict: ConflictDetail | null;
+  suggested_slot: SuggestedSlot | null;
+  prompt_message: string;
+}
+
+export type AssistantCommitAction =
+  | 'add'
+  | 'postpone_existing'
+  | 'reschedule_new'
+  | 'keep_both'
+  | 'dismiss';
+
+export interface ModifiedEventInput {
+  title?: string;
+  start_time?: string;
+  end_time?: string;
+  venue?: string;
+}

@@ -3,6 +3,7 @@ import { StatusBar } from 'expo-status-bar';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Calendar, CheckSquare, Clock, Home, Settings } from 'lucide-react-native';
+import { FloatingApprovalCard } from './src/components/FloatingApprovalCard';
 import { SyncHeader } from './src/components/SyncHeader';
 import { ApprovalsTasksScreen } from './src/screens/ApprovalsTasksScreen';
 import { CommandScreen } from './src/screens/CommandScreen';
@@ -12,15 +13,17 @@ import { ScheduleScreen } from './src/screens/ScheduleScreen';
 import { TasksScreen } from './src/screens/TasksScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
 import {
+  analyzeAssistantScreen,
   fetchDashboard,
   getUserName,
   hasCompletedOnboarding,
   registerPushToken,
   setCompletedOnboarding,
 } from './src/services/api';
+import { subscribeScreenTextCaptured } from './src/services/floatingAssistant';
 import { initializeNotifications } from './src/services/notifications';
 import { colors } from './src/theme/tokens';
-import type { DashboardResponse } from './src/types';
+import type { AssistantAnalyzeResponse, DashboardResponse } from './src/types';
 
 type TabKey = 'tasks' | 'calendar' | 'home' | 'schedule' | 'settings';
 type FlowStage = 'loading' | 'welcome' | 'connect_apps' | 'main';
@@ -45,6 +48,12 @@ export default function App() {
   const [dashboard, setDashboard] = useState<DashboardResponse>(EMPTY_DASHBOARD);
   const [refreshing, setRefreshing] = useState(false);
 
+  const [floatingModalOpen, setFloatingModalOpen] = useState(false);
+  const [floatingLoading, setFloatingLoading] = useState(false);
+  const [floatingCapturedText, setFloatingCapturedText] = useState('');
+  const [floatingProposal, setFloatingProposal] = useState<AssistantAnalyzeResponse | null>(null);
+  const [floatingError, setFloatingError] = useState<string | null>(null);
+
   const loadDashboard = useCallback(async () => {
     setRefreshing(true);
     try {
@@ -57,6 +66,22 @@ export default function App() {
     }
   }, []);
 
+  const triggerFloatingAnalysis = useCallback(async (rawText: string) => {
+    setFloatingCapturedText(rawText);
+    setFloatingProposal(null);
+    setFloatingError(null);
+    setFloatingLoading(true);
+    setFloatingModalOpen(true);
+    try {
+      const res = await analyzeAssistantScreen(rawText);
+      setFloatingProposal(res);
+    } catch (err) {
+      setFloatingError(err instanceof Error ? err.message : 'Failed to analyze screen message.');
+    } finally {
+      setFloatingLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     Promise.all([hasCompletedOnboarding(), getUserName()]).then(([onboarded, savedName]) => {
       setUserNameState(savedName);
@@ -66,7 +91,11 @@ export default function App() {
       });
     });
     loadDashboard();
-  }, [loadDashboard]);
+    const unsub = subscribeScreenTextCaptured((text) => {
+      void triggerFloatingAnalysis(text);
+    });
+    return unsub;
+  }, [loadDashboard, triggerFloatingAnalysis]);
 
   const pendingApprovalsCount = dashboard.approvals.filter((a) => a.status === 'pending').length;
 
@@ -180,6 +209,7 @@ export default function App() {
               refreshing={refreshing}
               onRefresh={loadDashboard}
               onOpenOnboarding={() => setStage('welcome')}
+              onTestFloatingAssistant={(sample) => void triggerFloatingAnalysis(sample)}
             />
           )}
         </View>
@@ -242,6 +272,19 @@ export default function App() {
             </Text>
           </TouchableOpacity>
         </View>
+
+        <FloatingApprovalCard
+          visible={floatingModalOpen}
+          loading={floatingLoading}
+          capturedText={floatingCapturedText}
+          proposal={floatingProposal}
+          errorMsg={floatingError}
+          onClose={() => setFloatingModalOpen(false)}
+          onCommitted={() => {
+            setFloatingModalOpen(false);
+            void loadDashboard();
+          }}
+        />
       </SafeAreaView>
     </SafeAreaProvider>
   );
