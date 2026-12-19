@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+public/assets/aistudio/
+__pycache__/
+*.pyc
+.venv/
+mobile/.expo/

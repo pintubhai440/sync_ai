@@ -26,36 +26,30 @@ def _check_overlap(start_a: datetime, end_a: datetime, start_b: datetime, end_b:
 
 def build_task_coordination_graph(db: Session):
     """
-    Constructs a real LangGraph StateGraph coordinating:
-    1. Coordinator Agent (intent decomposition & delegation)
-    2. Information Retrieval Agent (PostgreSQL + Authorized Google Calendar/Tasks/Gmail)
-    3. Scheduling & Conflict Agent (overlap detection + priority ranking)
-    4. Task Planning Agent (structured task/event proposals for human approval)
-    5. Reminder Agent (scheduled mobile push reminder proposals)
-    6. Synthesizer (executive answer + voice-ready summary)
+    Fast, parallelized LangGraph StateGraph coordinating:
+    1. Coordinator Agent (intent decomposition & selective delegation)
+    2. Information Retrieval Agent (PostgreSQL + Authorized Google Workspace)
+    3. Scheduling & Conflict Agent (overlap math + priority slot ranking)
+    4 & 5. Task-Planning Agent + Reminder Agent (run in parallel!)
+    6. Coordinator Synthesis (instant executive summary & TTS script)
     """
 
     def coordinator_node(state: AgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
         system_prompt = (
             "You are the Coordinator Agent of a Personal AI Task Coordination Mobile Platform. "
-            "Analyze the user's request and decompose it for specialized agents:\n"
-            "- 'information_retrieval': always needed to check existing calendar, tasks, reminders, and Gmail.\n"
-            "- 'scheduling_conflict': needed when checking availability, resolving overlaps, or scheduling events.\n"
-            "- 'task_planning': needed when creating/updating tasks or calendar events.\n"
-            "- 'reminder': needed when setting alerts, follow-ups, or timed reminders.\n\n"
-            "Return strict JSON with keys:\n"
-            "{\n"
-            '  "plan_summary": "1-2 sentence explanation of how you are decomposing this request",\n'
-            '  "agents": ["information_retrieval", "scheduling_conflict", "task_planning", "reminder"]\n'
-            "}"
+            "Decompose the user's request and choose ONLY the needed specialized agents:\n"
+            "- 'information_retrieval': always needed\n"
+            "- 'scheduling_conflict': needed for schedule/time/conflict checks or new events\n"
+            "- 'task_planning': needed when creating calendar events or tasks\n"
+            "- 'reminder': needed ONLY when user asks for reminders, alerts, or timed follow-ups\n\n"
+            'Return strict JSON: {"plan_summary": "1 sentence plan", "agents": ["information_retrieval", ...]}'
         )
         prompt = (
-            f"Current User Time ({state['timezone_name']}): {state['current_time_iso']}\n"
-            f"Input Mode: {state['input_mode']}\n"
-            f"User Instruction: {state['instruction']}"
+            f"Time ({state['timezone_name']}): {state['current_time_iso']}\n"
+            f"Mode: {state['input_mode']} | Request: {state['instruction']}"
         )
-        result = generate_structured_json(system_prompt, prompt)
+        result = generate_structured_json(system_prompt, prompt, fast_mode=True)
         agents = result.get("agents") or [
             "information_retrieval",
             "scheduling_conflict",
@@ -71,20 +65,18 @@ def build_task_coordination_graph(db: Session):
         )
         elapsed = int((time.perf_counter() - t0) * 1000)
 
-        trace = list(state.get("trace", []))
-        trace.append(
-            {
-                "agent": "Coordinator Agent",
-                "status": "completed",
-                "duration_ms": elapsed,
-                "summary": plan_summary,
-                "details": {"delegated_agents": agents},
-            }
-        )
         return {
             "coordinator_plan": plan_summary,
             "delegate_agents": agents,
-            "trace": trace,
+            "trace": [
+                {
+                    "agent": "Coordinator Agent",
+                    "status": "completed",
+                    "duration_ms": elapsed,
+                    "summary": plan_summary,
+                    "details": {"delegated_agents": agents},
+                }
+            ],
         }
 
     def info_retrieval_node(state: AgentState) -> dict[str, Any]:
@@ -95,21 +87,21 @@ def build_task_coordination_graph(db: Session):
             db.query(ScheduleEvent)
             .filter(ScheduleEvent.user_id == user_id)
             .order_by(ScheduleEvent.start_time.asc())
-            .limit(30)
+            .limit(25)
             .all()
         )
         db_tasks = (
             db.query(TaskItem)
             .filter(TaskItem.user_id == user_id)
             .order_by(TaskItem.created_at.desc())
-            .limit(30)
+            .limit(25)
             .all()
         )
         db_reminders = (
             db.query(ReminderItem)
             .filter(ReminderItem.user_id == user_id)
             .order_by(ReminderItem.remind_at.asc())
-            .limit(20)
+            .limit(15)
             .all()
         )
 
@@ -127,7 +119,6 @@ def build_task_coordination_graph(db: Session):
             for ev in db_events
         ]
 
-        # Merge live Google events not already stored locally
         known_ext_ids = {ev.external_id for ev in db_events if ev.external_id}
         for gev in google_ctx.get("calendar_events", []):
             if "error" not in gev and gev.get("external_id") not in known_ext_ids:
@@ -156,32 +147,29 @@ def build_task_coordination_graph(db: Session):
         gmail_list = google_ctx.get("gmail_highlights", [])
 
         elapsed = int((time.perf_counter() - t0) * 1000)
-        trace = list(state.get("trace", []))
-        trace.append(
-            {
-                "agent": "Information Retrieval Agent",
-                "status": "completed",
-                "duration_ms": elapsed,
-                "summary": (
-                    f"Retrieved {len(events_list)} calendar events, {len(tasks_list)} tasks, "
-                    f"{len(reminders_list)} reminders, and {len(gmail_list)} email highlights."
-                ),
-                "details": {"google_connected": google_ctx["connected"]},
-            }
-        )
         return {
             "retrieved_events": events_list,
             "retrieved_tasks": tasks_list,
             "retrieved_reminders": reminders_list,
             "gmail_highlights": gmail_list,
             "google_connected": google_ctx["connected"],
-            "trace": trace,
+            "trace": [
+                {
+                    "agent": "Information Retrieval Agent",
+                    "status": "completed",
+                    "duration_ms": elapsed,
+                    "summary": (
+                        f"Retrieved {len(events_list)} events, {len(tasks_list)} tasks, "
+                        f"{len(reminders_list)} reminders, and {len(gmail_list)} email highlights."
+                    ),
+                    "details": {"google_connected": google_ctx["connected"]},
+                }
+            ],
         }
 
     def scheduling_conflict_node(state: AgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
 
-        # Deterministic overlap scan across existing calendar events
         parsed_events: list[tuple[dict[str, Any], datetime, datetime]] = []
         deterministic_conflicts: list[dict[str, Any]] = []
         for ev in state.get("retrieved_events", []):
@@ -215,249 +203,233 @@ def build_task_coordination_graph(db: Session):
 
         system_prompt = (
             "You are the Scheduling & Conflict-Detection Agent. "
-            "Analyze the user's instruction against their existing schedule, tasks, and email highlights. "
-            "Identify any scheduling conflicts (including overlapping requests or tight travel/prep gaps) "
-            "and propose a prioritized daily schedule.\n\n"
-            "Return strict JSON:\n"
-            "{\n"
-            '  "conflicts": [\n'
-            '    {"title": "Conflict label", "severity": "high|medium|low", "reason": "Why it conflicts", "resolution": "Suggested fix"}\n'
-            "  ],\n"
-            '  "suggested_schedule": [\n'
-            '    {"title": "Block title", "start_time": "ISO-8601 datetime with timezone offset", "end_time": "ISO-8601 datetime with timezone offset", "priority": "high|medium|low", "notes": "Rationale"}\n'
-            "  ]\n"
-            "}"
+            "Check the user's request against existing events, tasks, and emails. "
+            "Detect any overlapping/tight conflicts and propose prioritized time slots.\n"
+            "Keep JSON concise:\n"
+            '{"conflicts": [{"title": "...", "severity": "high|medium|low", "reason": "...", "resolution": "..."}], '
+            '"suggested_schedule": [{"title": "...", "start_time": "ISO-8601", "end_time": "ISO-8601", "priority": "high|medium|low", "notes": "..."}]}'
         )
         prompt = json.dumps(
             {
-                "current_time_iso": state["current_time_iso"],
-                "timezone": state["timezone_name"],
-                "user_instruction": state["instruction"],
-                "existing_events": state["retrieved_events"][:15],
-                "existing_tasks": state["retrieved_tasks"][:15],
-                "gmail_highlights": state["gmail_highlights"][:5],
-                "already_overlapping_events": deterministic_conflicts,
+                "now": state["current_time_iso"],
+                "tz": state["timezone_name"],
+                "request": state["instruction"],
+                "events": state["retrieved_events"][:12],
+                "tasks": state["retrieved_tasks"][:10],
+                "emails": state["gmail_highlights"][:4],
+                "overlaps": deterministic_conflicts,
             },
             default=str,
         )
-        result = generate_structured_json(system_prompt, prompt)
+        result = generate_structured_json(system_prompt, prompt, fast_mode=True)
         conflicts = result.get("conflicts", [])
         suggested_schedule = result.get("suggested_schedule", [])
 
         elapsed = int((time.perf_counter() - t0) * 1000)
-        trace = list(state.get("trace", []))
-        trace.append(
-            {
-                "agent": "Scheduling & Conflict Agent",
-                "status": "completed",
-                "duration_ms": elapsed,
-                "summary": f"Detected {len(conflicts)} conflict(s) and prepared {len(suggested_schedule)} schedule suggestion(s).",
-                "details": {"conflicts": conflicts},
-            }
-        )
         return {
             "conflicts_detected": conflicts,
             "suggested_schedule": suggested_schedule,
-            "trace": trace,
+            "trace": [
+                {
+                    "agent": "Scheduling & Conflict Agent",
+                    "status": "completed",
+                    "duration_ms": elapsed,
+                    "summary": f"Detected {len(conflicts)} conflict(s) and prepared {len(suggested_schedule)} schedule suggestion(s).",
+                    "details": {"conflicts": conflicts},
+                }
+            ],
         }
 
     def task_planning_node(state: AgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
+        delegated = state.get("delegate_agents", [])
+        lower_inst = state["instruction"].lower()
+        needs_planning = (
+            "task_planning" in delegated
+            or any(k in lower_inst for k in ("schedule", "plan", "add", "create", "book", "meeting", "task", "organize"))
+        )
+        if not needs_planning:
+            return {
+                "proposed_approvals": [],
+                "trace": [
+                    {
+                        "agent": "Task-Planning Agent",
+                        "status": "skipped",
+                        "duration_ms": 0,
+                        "summary": "No new task or calendar event mutations requested.",
+                        "details": {},
+                    }
+                ],
+            }
+
         system_prompt = (
-            "You are the Task-Planning Agent. Convert the user's request and the Scheduling Agent's output "
-            "into concrete proposed changes that REQUIRE USER APPROVAL before modifying connected apps.\n"
-            "Only propose calendar events or tasks if the user asked to schedule, plan, organize, or add tasks, "
-            "or if an email highlight clearly implies a missing action item.\n\n"
-            "Return strict JSON:\n"
-            "{\n"
-            '  "proposals": [\n'
-            "    {\n"
-            '      "action_type": "create_calendar_event|create_task",\n'
-            '      "summary": "Short human-readable action title",\n'
-            '      "priority": "high|medium|low",\n'
-            '      "conflict_warning": "Empty string if safe, or warning message if overlaps exist",\n'
-            '      "payload": {\n'
-            '        "title": "Event or Task title",\n'
-            '        "description": "Optional notes",\n'
-            '        "start_time": "ISO-8601 datetime (for calendar event)",\n'
-            '        "end_time": "ISO-8601 datetime (for calendar event)",\n'
-            '        "location": "Optional location",\n'
-            '        "priority": "high|medium|low",\n'
-            '        "due_at": "Optional ISO-8601 datetime (for task)"\n'
-            "      }\n"
-            "    }\n"
-            "  ]\n"
-            "}"
+            "You are the Task-Planning Agent. Convert the request and schedule suggestions into concise "
+            "approval proposals (max 3).\n"
+            'Return strict JSON: {"proposals": [{"action_type": "create_calendar_event|create_task", '
+            '"summary": "Short title", "priority": "high|medium|low", "conflict_warning": "", '
+            '"payload": {"title": "...", "description": "...", "start_time": "ISO-8601", "end_time": "ISO-8601", "location": "", "priority": "high|medium|low", "due_at": null}}]}'
         )
         prompt = json.dumps(
             {
-                "current_time_iso": state["current_time_iso"],
-                "timezone": state["timezone_name"],
-                "user_instruction": state["instruction"],
-                "conflicts_detected": state.get("conflicts_detected", []),
-                "suggested_schedule": state.get("suggested_schedule", []),
-                "gmail_highlights": state.get("gmail_highlights", [])[:5],
+                "now": state["current_time_iso"],
+                "tz": state["timezone_name"],
+                "request": state["instruction"],
+                "conflicts": state.get("conflicts_detected", []),
+                "suggested": state.get("suggested_schedule", []),
             },
             default=str,
         )
-        result = generate_structured_json(system_prompt, prompt)
+        result = generate_structured_json(system_prompt, prompt, fast_mode=True)
         raw_proposals = result.get("proposals", [])
 
-        proposals = list(state.get("proposed_approvals", []))
-        for item in raw_proposals:
-            proposals.append(
-                {
-                    "agent_name": "Task-Planning Agent",
-                    "action_type": item.get("action_type", "create_task"),
-                    "summary": item.get("summary", "Proposed Action"),
-                    "priority": item.get("priority", "medium"),
-                    "conflict_warning": item.get("conflict_warning", ""),
-                    "payload": item.get("payload", {}),
-                }
-            )
+        proposals = [
+            {
+                "agent_name": "Task-Planning Agent",
+                "action_type": item.get("action_type", "create_task"),
+                "summary": item.get("summary", "Proposed Action"),
+                "priority": item.get("priority", "medium"),
+                "conflict_warning": item.get("conflict_warning", ""),
+                "payload": item.get("payload", {}),
+            }
+            for item in raw_proposals
+        ]
 
         elapsed = int((time.perf_counter() - t0) * 1000)
-        trace = list(state.get("trace", []))
-        trace.append(
-            {
-                "agent": "Task-Planning Agent",
-                "status": "completed",
-                "duration_ms": elapsed,
-                "summary": f"Prepared {len(raw_proposals)} task/event proposal(s) awaiting user approval.",
-                "details": {"proposal_count": len(raw_proposals)},
-            }
-        )
         return {
             "proposed_approvals": proposals,
-            "trace": trace,
+            "trace": [
+                {
+                    "agent": "Task-Planning Agent",
+                    "status": "completed",
+                    "duration_ms": elapsed,
+                    "summary": f"Prepared {len(proposals)} task/event proposal(s) awaiting user approval.",
+                    "details": {"proposal_count": len(proposals)},
+                }
+            ],
         }
 
     def reminder_node(state: AgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
-        if "reminder" not in state.get("delegate_agents", []) and "remind" not in state["instruction"].lower():
-            trace = list(state.get("trace", []))
-            trace.append(
-                {
-                    "agent": "Reminder Agent",
-                    "status": "skipped",
-                    "duration_ms": 0,
-                    "summary": "No explicit or implicit reminder requested.",
-                    "details": {},
-                }
-            )
-            return {"trace": trace}
+        delegated = state.get("delegate_agents", [])
+        lower_inst = state["instruction"].lower()
+        needs_reminder = "reminder" in delegated or any(
+            k in lower_inst for k in ("remind", "alert", "notify", "notification", "yaad")
+        )
+        if not needs_reminder:
+            return {
+                "proposed_approvals": [],
+                "trace": [
+                    {
+                        "agent": "Reminder Agent",
+                        "status": "skipped",
+                        "duration_ms": 0,
+                        "summary": "No explicit or implicit reminder requested.",
+                        "details": {},
+                    }
+                ],
+            }
 
         system_prompt = (
-            "You are the Reminder Agent. Extract any reminders or follow-up alerts needed from the user's request "
-            "or upcoming events. Every reminder requires user approval before scheduling.\n\n"
-            "Return strict JSON:\n"
-            "{\n"
-            '  "reminders": [\n'
-            "    {\n"
-            '      "title": "Clear reminder text",\n'
-            '      "remind_at": "ISO-8601 datetime with timezone offset",\n'
-            '      "priority": "high|medium|low",\n'
-            '      "channel": "mobile_push"\n'
-            "    }\n"
-            "  ]\n"
-            "}"
+            "You are the Reminder Agent. Extract reminders needed (max 2) with exact ISO-8601 remind_at.\n"
+            'Return strict JSON: {"reminders": [{"title": "...", "remind_at": "ISO-8601", "priority": "high|medium|low", "channel": "mobile_push"}]}'
         )
         prompt = json.dumps(
             {
-                "current_time_iso": state["current_time_iso"],
-                "timezone": state["timezone_name"],
-                "user_instruction": state["instruction"],
-                "suggested_schedule": state.get("suggested_schedule", []),
+                "now": state["current_time_iso"],
+                "tz": state["timezone_name"],
+                "request": state["instruction"],
+                "suggested": state.get("suggested_schedule", []),
             },
             default=str,
         )
-        result = generate_structured_json(system_prompt, prompt)
+        result = generate_structured_json(system_prompt, prompt, fast_mode=True)
         reminders = result.get("reminders", [])
 
-        proposals = list(state.get("proposed_approvals", []))
-        for rem in reminders:
-            proposals.append(
-                {
-                    "agent_name": "Reminder Agent",
-                    "action_type": "create_reminder",
-                    "summary": f"Reminder: {rem.get('title', 'Follow-up')}",
-                    "priority": rem.get("priority", "medium"),
-                    "conflict_warning": "",
-                    "payload": {
-                        "title": rem.get("title", "Follow-up reminder"),
-                        "remind_at": rem.get(
-                            "remind_at",
-                            (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
-                        ),
-                        "channel": rem.get("channel", "mobile_push"),
-                    },
-                }
-            )
+        proposals = [
+            {
+                "agent_name": "Reminder Agent",
+                "action_type": "create_reminder",
+                "summary": f"Reminder: {rem.get('title', 'Follow-up')}",
+                "priority": rem.get("priority", "medium"),
+                "conflict_warning": "",
+                "payload": {
+                    "title": rem.get("title", "Follow-up reminder"),
+                    "remind_at": rem.get(
+                        "remind_at",
+                        (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+                    ),
+                    "channel": rem.get("channel", "mobile_push"),
+                },
+            }
+            for rem in reminders
+        ]
 
         elapsed = int((time.perf_counter() - t0) * 1000)
-        trace = list(state.get("trace", []))
-        trace.append(
-            {
-                "agent": "Reminder Agent",
-                "status": "completed",
-                "duration_ms": elapsed,
-                "summary": f"Staged {len(reminders)} mobile push reminder(s) for approval.",
-                "details": {"reminder_count": len(reminders)},
-            }
-        )
         return {
             "proposed_approvals": proposals,
-            "trace": trace,
+            "trace": [
+                {
+                    "agent": "Reminder Agent",
+                    "status": "completed",
+                    "duration_ms": elapsed,
+                    "summary": f"Staged {len(proposals)} mobile push reminder(s) for approval.",
+                    "details": {"reminder_count": len(proposals)},
+                }
+            ],
         }
 
     def synthesizer_node(state: AgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
-        system_prompt = (
-            "You are the Coordinator Agent synthesizing the final response for the mobile user. "
-            "Summarize: (1) what was retrieved, (2) any scheduling conflicts detected and priorities recommended, "
-            "and (3) exact items placed in the Pending Approval queue so the user can review and tap Approve.\n"
-            "Also provide a concise 1-2 sentence spoken summary suitable for Text-to-Speech.\n\n"
-            "Return strict JSON:\n"
-            "{\n"
-            '  "assistant_reply": "Clear structured explanation for the mobile chat screen",\n'
-            '  "voice_summary": "Concise natural spoken summary (max 35 words)"\n'
-            "}"
+        events_count = len(state.get("retrieved_events", []))
+        tasks_count = len(state.get("retrieved_tasks", []))
+        conflicts = state.get("conflicts_detected", [])
+        suggested = state.get("suggested_schedule", [])
+        approvals = state.get("proposed_approvals", [])
+
+        parts: list[str] = [
+            f"Checked {events_count} schedule event(s) and {tasks_count} task(s)."
+        ]
+        if conflicts:
+            conflict_lines = "; ".join(
+                f"{c.get('title', 'Conflict')} ({c.get('resolution', c.get('reason', ''))})"
+                for c in conflicts[:2]
+            )
+            parts.append(f"Detected {len(conflicts)} conflict(s): {conflict_lines}.")
+        else:
+            parts.append("No scheduling conflicts detected.")
+
+        if suggested:
+            top_slots = "; ".join(
+                f"{s.get('title', 'Block')} [{s.get('priority', 'medium')}]"
+                for s in suggested[:3]
+            )
+            parts.append(f"Recommended schedule: {top_slots}.")
+
+        if approvals:
+            parts.append(
+                f"Staged {len(approvals)} action(s) in Pending Approvals for your confirmation."
+            )
+
+        assistant_reply = " ".join(parts)
+        voice_summary = (
+            f"Found {len(conflicts)} conflict and staged {len(approvals)} action for your approval."
+            if len(conflicts) == 1 and len(approvals) == 1
+            else f"Found {len(conflicts)} conflicts and staged {len(approvals)} actions for your approval."
         )
-        prompt = json.dumps(
-            {
-                "user_instruction": state["instruction"],
-                "coordinator_plan": state.get("coordinator_plan"),
-                "conflicts_detected": state.get("conflicts_detected", []),
-                "suggested_schedule": state.get("suggested_schedule", []),
-                "proposed_approvals": state.get("proposed_approvals", []),
-                "google_connected": state.get("google_connected", False),
-            },
-            default=str,
-        )
-        result = generate_structured_json(system_prompt, prompt)
-        assistant_reply = result.get(
-            "assistant_reply",
-            "I analyzed your schedule and prepared recommendations for your review.",
-        )
-        voice_summary = result.get(
-            "voice_summary",
-            "Your schedule analysis is ready. Please review the pending approvals on screen.",
-        )
+
         elapsed = int((time.perf_counter() - t0) * 1000)
-        trace = list(state.get("trace", []))
-        trace.append(
-            {
-                "agent": "Coordinator Synthesis",
-                "status": "completed",
-                "duration_ms": elapsed,
-                "summary": "Compiled unified schedule advice and approval queue.",
-                "details": {"pending_approvals": len(state.get("proposed_approvals", []))},
-            }
-        )
         return {
             "assistant_reply": assistant_reply,
             "voice_summary": voice_summary,
-            "trace": trace,
+            "trace": [
+                {
+                    "agent": "Coordinator Synthesis",
+                    "status": "completed",
+                    "duration_ms": elapsed,
+                    "summary": "Compiled unified schedule advice and approval queue.",
+                    "details": {"pending_approvals": len(approvals)},
+                }
+            ],
         }
 
     workflow = StateGraph(AgentState)
@@ -471,8 +443,10 @@ def build_task_coordination_graph(db: Session):
     workflow.set_entry_point("coordinator")
     workflow.add_edge("coordinator", "information_retrieval")
     workflow.add_edge("information_retrieval", "scheduling_conflict")
+    # Parallel fan-out: Task-Planning & Reminder Agents execute simultaneously
     workflow.add_edge("scheduling_conflict", "task_planning")
-    workflow.add_edge("task_planning", "reminder")
+    workflow.add_edge("scheduling_conflict", "reminder")
+    workflow.add_edge("task_planning", "synthesizer")
     workflow.add_edge("reminder", "synthesizer")
     workflow.add_edge("synthesizer", END)
 

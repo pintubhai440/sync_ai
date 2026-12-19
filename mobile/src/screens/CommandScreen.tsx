@@ -8,7 +8,12 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Audio } from 'expo-av';
+import {
+  AudioModule,
+  RecordingPresets,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from 'expo-audio';
 import * as Speech from 'expo-speech';
 import {
   AlertTriangle,
@@ -42,7 +47,8 @@ const QUICK_PROMPTS = [
 export function CommandScreen({ onRefreshDashboard }: Props) {
   const [instruction, setInstruction] = useState('');
   const [loading, setLoading] = useState(false);
-  const [recording, setRecording] = useState<Audio.Recording | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastTranscript, setLastTranscript] = useState<string | null>(null);
@@ -77,32 +83,31 @@ export function CommandScreen({ onRefreshDashboard }: Props) {
   const startVoiceRecording = async () => {
     try {
       setErrorMsg(null);
-      const perm = await Audio.requestPermissionsAsync();
+      const perm = await AudioModule.requestRecordingPermissionsAsync();
       if (!perm.granted) {
         setErrorMsg('Microphone permission is required for voice commands.');
         return;
       }
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true,
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
       });
-      const { recording: newRec } = await Audio.Recording.createAsync(
-        Audio.RecordingOptionsPresets.HIGH_QUALITY
-      );
-      setRecording(newRec);
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+      setIsRecording(true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not start microphone.');
     }
   };
 
   const stopVoiceRecording = async () => {
-    if (!recording) return;
+    if (!isRecording) return;
     setLoading(true);
+    setIsRecording(false);
     try {
-      await recording.stopAndUnloadAsync();
-      const uri = recording.getURI();
-      setRecording(null);
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: false });
+      await audioRecorder.stop();
+      const uri = audioRecorder.uri;
+      await setAudioModeAsync({ allowsRecording: false });
 
       if (!uri) throw new Error('Audio recording failed to save.');
       const res = await uploadVoiceAndCoordinate(uri);
@@ -185,17 +190,17 @@ export function CommandScreen({ onRefreshDashboard }: Props) {
         />
         <View style={styles.composerActions}>
           <TouchableOpacity
-            style={[styles.micBtn, recording && styles.micBtnActive]}
-            onPress={recording ? stopVoiceRecording : startVoiceRecording}
+            style={[styles.micBtn, isRecording && styles.micBtnActive]}
+            onPress={isRecording ? stopVoiceRecording : startVoiceRecording}
             disabled={loading}
           >
-            {recording ? (
+            {isRecording ? (
               <Square size={18} color="#FFFFFF" />
             ) : (
               <Mic size={18} color="#1D4ED8" />
             )}
-            <Text style={[styles.micLabel, recording && styles.micLabelActive]}>
-              {recording ? 'Stop & Run' : 'Voice'}
+            <Text style={[styles.micLabel, isRecording && styles.micLabelActive]}>
+              {isRecording ? 'Stop & Run' : 'Voice'}
             </Text>
           </TouchableOpacity>
 

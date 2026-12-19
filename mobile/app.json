@@ -22,6 +22,12 @@
     },
     "plugins": [
       [
+        "expo-audio",
+        {
+          "microphonePermission": "Record voice instructions for your Personal AI Task Coordinator."
+        }
+      ],
+      [
         "expo-notifications",
         {
           "color": "#1D4ED8"

@@ -1,4 +1,5 @@
-from typing import Any, TypedDict
+import operator
+from typing import Annotated, Any, TypedDict
 
 
 class AgentState(TypedDict):
@@ -23,10 +24,10 @@ class AgentState(TypedDict):
     conflicts_detected: list[dict[str, Any]]
     suggested_schedule: list[dict[str, Any]]
 
-    # Proposed mutations awaiting human approval
-    proposed_approvals: list[dict[str, Any]]
+    # Proposed mutations awaiting human approval (parallel-safe reducers)
+    proposed_approvals: Annotated[list[dict[str, Any]], operator.add]
 
-    # Execution trace & final output
-    trace: list[dict[str, Any]]
+    # Execution trace & final output (parallel-safe reducers)
+    trace: Annotated[list[dict[str, Any]], operator.add]
     assistant_reply: str
     voice_summary: str
