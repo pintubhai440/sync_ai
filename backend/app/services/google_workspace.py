@@ -2,7 +2,9 @@ import base64
 import hashlib
 import hmac
 import json
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
@@ -23,6 +25,15 @@ GOOGLE_SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/userinfo.email",
 ]
+
+_CACHE_TTL_SECONDS = 90.0
+_CACHE_LOCK = threading.Lock()
+_GOOGLE_CTX_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def invalidate_google_context_cache(user_id: str) -> None:
+    with _CACHE_LOCK:
+        _GOOGLE_CTX_CACHE.pop(user_id, None)
 
 
 def is_google_oauth_configured() -> bool:
@@ -147,6 +158,7 @@ async def exchange_code_and_store(db: Session, code: str, user_id: str) -> OAuth
 
     db.commit()
     db.refresh(conn)
+    invalidate_google_context_cache(user_id)
     return conn
 
 
@@ -177,46 +189,27 @@ def _credentials_for_user(db: Session, user_id: str) -> Credentials | None:
     return creds
 
 
-def fetch_live_google_context(db: Session, user_id: str) -> dict[str, Any]:
-    """
-    Retrieves authorized Calendar events, Google Tasks, and recent Gmail alerts
-    if the user has connected Google Workspace.
-    """
-    creds = _credentials_for_user(db, user_id)
-    if not creds:
-        return {
-            "connected": False,
-            "calendar_events": [],
-            "google_tasks": [],
-            "gmail_highlights": [],
-        }
-
-    now = datetime.now(timezone.utc)
-    time_min = (now - timedelta(hours=12)).isoformat()
-    time_max = (now + timedelta(days=30)).isoformat()
-
-    calendar_events: list[dict[str, Any]] = []
-    google_tasks: list[dict[str, Any]] = []
-    gmail_highlights: list[dict[str, Any]] = []
-
+def _fetch_calendar_rest(token: str, time_min: str, time_max: str) -> list[dict[str, Any]]:
     try:
-        cal_service = build("calendar", "v3", credentials=creds, cache_discovery=False)
-        events_result = (
-            cal_service.events()
-            .list(
-                calendarId="primary",
-                timeMin=time_min,
-                timeMax=time_max,
-                maxResults=25,
-                singleEvents=True,
-                orderBy="startTime",
+        with httpx.Client(timeout=6.0) as client:
+            resp = client.get(
+                "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+                headers={"Authorization": f"Bearer {token}"},
+                params={
+                    "timeMin": time_min,
+                    "timeMax": time_max,
+                    "maxResults": 20,
+                    "singleEvents": "true",
+                    "orderBy": "startTime",
+                },
             )
-            .execute()
-        )
-        for item in events_result.get("items", []):
+            resp.raise_for_status()
+            items = resp.json().get("items", [])
+        out: list[dict[str, Any]] = []
+        for item in items:
             start_raw = item.get("start", {}).get("dateTime") or item.get("start", {}).get("date")
             end_raw = item.get("end", {}).get("dateTime") or item.get("end", {}).get("date")
-            calendar_events.append(
+            out.append(
                 {
                     "external_id": item.get("id"),
                     "title": item.get("summary", "Untitled Event"),
@@ -226,70 +219,139 @@ def fetch_live_google_context(db: Session, user_id: str) -> dict[str, Any]:
                     "source_app": "google_calendar",
                 }
             )
+        return out
     except Exception as exc:
-        calendar_events = [{"error": f"Calendar read failed: {exc}"}]
+        return [{"error": f"Calendar read failed: {exc}"}]
 
-    try:
-        tasks_service = build("tasks", "v1", credentials=creds, cache_discovery=False)
-        tasks_result = tasks_service.tasks().list(tasklist="@default", maxResults=20).execute()
-        for item in tasks_result.get("items", []):
-            google_tasks.append(
-                {
-                    "external_id": item.get("id"),
-                    "title": item.get("title", "Untitled Task"),
-                    "status": "completed" if item.get("status") == "completed" else "pending",
-                    "due": item.get("due"),
-                    "notes": item.get("notes", ""),
-                }
-            )
-    except Exception as exc:
-        google_tasks = [{"error": f"Tasks read failed: {exc}"}]
 
+def _fetch_tasks_rest(token: str) -> list[dict[str, Any]]:
     try:
-        gmail_service = build("gmail", "v1", credentials=creds, cache_discovery=False)
-        msgs = (
-            gmail_service.users()
-            .messages()
-            .list(
-                userId="me",
-                maxResults=10,
-                q="meeting OR flight OR trip OR travel OR hotel OR train OR ticket OR booking OR deadline OR schedule OR reminder OR appointment",
+        with httpx.Client(timeout=6.0) as client:
+            resp = client.get(
+                "https://tasks.googleapis.com/tasks/v1/lists/@default/tasks",
+                headers={"Authorization": f"Bearer {token}"},
+                params={"maxResults": 15},
             )
-            .execute()
-        )
-        for m in msgs.get("messages", []):
-            detail = (
-                gmail_service.users()
-                .messages()
-                .get(userId="me", id=m["id"], format="metadata", metadataHeaders=["Subject", "From", "Date"])
-                .execute()
-            )
-            headers = {
-                h["name"]: h["value"]
-                for h in detail.get("payload", {}).get("headers", [])
+            resp.raise_for_status()
+            items = resp.json().get("items", [])
+        return [
+            {
+                "external_id": item.get("id"),
+                "title": item.get("title", "Untitled Task"),
+                "status": "completed" if item.get("status") == "completed" else "pending",
+                "due": item.get("due"),
+                "notes": item.get("notes", ""),
             }
-            gmail_highlights.append(
-                {
-                    "id": m["id"],
-                    "subject": headers.get("Subject", "(No Subject)"),
-                    "from": headers.get("From", ""),
-                    "date": headers.get("Date", ""),
-                    "snippet": detail.get("snippet", ""),
-                }
-            )
+            for item in items
+        ]
     except Exception as exc:
-        gmail_highlights = [{"error": f"Gmail read failed: {exc}"}]
+        return [{"error": f"Tasks read failed: {exc}"}]
 
-    return {
+
+def _fetch_single_gmail_meta(token: str, msg_id: str) -> dict[str, Any] | None:
+    try:
+        with httpx.Client(timeout=5.0) as client:
+            resp = client.get(
+                f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{msg_id}",
+                headers={"Authorization": f"Bearer {token}"},
+                params=[
+                    ("format", "metadata"),
+                    ("metadataHeaders", "Subject"),
+                    ("metadataHeaders", "From"),
+                    ("metadataHeaders", "Date"),
+                ],
+            )
+            resp.raise_for_status()
+            detail = resp.json()
+        headers = {
+            h["name"]: h["value"]
+            for h in detail.get("payload", {}).get("headers", [])
+        }
+        return {
+            "id": msg_id,
+            "subject": headers.get("Subject", "(No Subject)"),
+            "from": headers.get("From", ""),
+            "date": headers.get("Date", ""),
+            "snippet": detail.get("snippet", ""),
+        }
+    except Exception:
+        return None
+
+
+def _fetch_gmail_rest(token: str) -> list[dict[str, Any]]:
+    try:
+        with httpx.Client(timeout=6.0) as client:
+            resp = client.get(
+                "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+                headers={"Authorization": f"Bearer {token}"},
+                params={
+                    "maxResults": 5,
+                    "q": "meeting OR flight OR trip OR travel OR hotel OR train OR ticket OR booking OR deadline OR schedule OR reminder OR appointment",
+                },
+            )
+            resp.raise_for_status()
+            msg_refs = resp.json().get("messages", [])
+        if not msg_refs:
+            return []
+        with ThreadPoolExecutor(max_workers=min(5, len(msg_refs))) as pool:
+            details = list(pool.map(lambda m: _fetch_single_gmail_meta(token, m["id"]), msg_refs))
+        return [d for d in details if d is not None]
+    except Exception as exc:
+        return [{"error": f"Gmail read failed: {exc}"}]
+
+
+def fetch_live_google_context(
+    db: Session,
+    user_id: str,
+    force_refresh: bool = False,
+) -> dict[str, Any]:
+    """
+    Retrieves authorized Calendar events, Google Tasks, and recent Gmail alerts
+    in parallel with a 90s TTL cache to keep agent responses sub-second on context retrieval.
+    """
+    now_mono = time.monotonic()
+    if not force_refresh:
+        with _CACHE_LOCK:
+            cached = _GOOGLE_CTX_CACHE.get(user_id)
+            if cached and cached[0] > now_mono:
+                return cached[1]
+
+    creds = _credentials_for_user(db, user_id)
+    if not creds or not creds.token:
+        return {
+            "connected": False,
+            "calendar_events": [],
+            "google_tasks": [],
+            "gmail_highlights": [],
+        }
+
+    token = creds.token
+    now = datetime.now(timezone.utc)
+    time_min = (now - timedelta(hours=12)).isoformat()
+    time_max = (now + timedelta(days=30)).isoformat()
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        cal_future = pool.submit(_fetch_calendar_rest, token, time_min, time_max)
+        tasks_future = pool.submit(_fetch_tasks_rest, token)
+        gmail_future = pool.submit(_fetch_gmail_rest, token)
+
+        calendar_events = cal_future.result()
+        google_tasks = tasks_future.result()
+        gmail_highlights = gmail_future.result()
+
+    payload = {
         "connected": True,
         "calendar_events": calendar_events,
         "google_tasks": google_tasks,
         "gmail_highlights": gmail_highlights,
     }
+    with _CACHE_LOCK:
+        _GOOGLE_CTX_CACHE[user_id] = (time.monotonic() + _CACHE_TTL_SECONDS, payload)
+    return payload
 
 
 def sync_google_workspace_to_db(db: Session, user_id: str) -> dict[str, Any]:
-    context = fetch_live_google_context(db, user_id)
+    context = fetch_live_google_context(db, user_id, force_refresh=True)
     if not context["connected"]:
         return {"synced": False, "reason": "Google account not connected"}
 
@@ -390,6 +452,7 @@ def create_google_calendar_event(
         )
         .execute()
     )
+    invalidate_google_context_cache(user_id)
     return created.get("id")
 
 
@@ -403,4 +466,5 @@ def create_google_task(db: Session, user_id: str, title: str, notes: str = "") -
         .insert(tasklist="@default", body={"title": title, "notes": notes})
         .execute()
     )
+    invalidate_google_context_cache(user_id)
     return created.get("id")

@@ -34,6 +34,7 @@ from app.services.gemini_client import GeminiNotConfiguredError, transcribe_audi
 from app.services.google_workspace import (
     build_google_auth_url,
     exchange_code_and_store,
+    invalidate_google_context_cache,
     is_google_oauth_configured,
     sync_google_workspace_to_db,
     verify_oauth_state,
@@ -79,19 +80,23 @@ def _ensure_user(db: Session, user_id: str, email: str | None = None, name: str 
 
 
 def _recompute_schedule_conflicts(events: list[ScheduleEvent], db: Session) -> None:
-    for ev in events:
-        ev.has_conflict = False
-        ev.conflict_reason = ""
+    changed = False
+    desired: dict[int, tuple[bool, str]] = {ev.id: (False, "") for ev in events}
     for i in range(len(events)):
         for j in range(i + 1, len(events)):
             a = events[i]
             b = events[j]
             if a.start_time < b.end_time and a.end_time > b.start_time:
-                a.has_conflict = True
-                b.has_conflict = True
-                a.conflict_reason = f"Overlaps with '{b.title}'"
-                b.conflict_reason = f"Overlaps with '{a.title}'"
-    db.commit()
+                desired[a.id] = (True, f"Overlaps with '{b.title}'")
+                desired[b.id] = (True, f"Overlaps with '{a.title}'")
+    for ev in events:
+        want_conflict, want_reason = desired[ev.id]
+        if ev.has_conflict != want_conflict or (ev.conflict_reason or "") != want_reason:
+            ev.has_conflict = want_conflict
+            ev.conflict_reason = want_reason
+            changed = True
+    if changed:
+        db.commit()
 
 
 @app.get("/health")
@@ -495,4 +500,5 @@ def disconnect_google(user_id: str = Query("demo-user"), db: Session = Depends(g
         .delete()
     )
     db.commit()
+    invalidate_google_context_cache(user_id)
     return {"disconnected": bool(deleted)}

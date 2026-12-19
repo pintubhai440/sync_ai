@@ -105,6 +105,9 @@ def _extract_json(raw_text: str) -> dict[str, Any]:
         raise
 
 
+_thinking_unsupported: set[str] = set()
+
+
 def generate_structured_json(
     system_instruction: str,
     prompt: str,
@@ -115,11 +118,13 @@ def generate_structured_json(
     model_name = model_override or settings.gemini_model
 
     def _call(client: genai.Client) -> dict[str, Any]:
-        if fast_mode:
+        if fast_mode and model_name not in _thinking_unsupported:
             try:
                 config = types.GenerateContentConfig(
                     system_instruction=system_instruction,
                     response_mime_type="application/json",
+                    temperature=0.2,
+                    max_output_tokens=900,
                     thinking_config=types.ThinkingConfig(thinking_level="minimal"),
                 )
                 response = client.models.generate_content(
@@ -131,10 +136,14 @@ def generate_structured_json(
             except Exception as inner_exc:
                 if _is_retryable_key_error(inner_exc):
                     raise
+                if "thinking" in str(inner_exc).lower():
+                    _thinking_unsupported.add(model_name)
 
         fallback_config = types.GenerateContentConfig(
             system_instruction=system_instruction,
             response_mime_type="application/json",
+            temperature=0.2,
+            max_output_tokens=900,
         )
         response = client.models.generate_content(
             model=model_name,

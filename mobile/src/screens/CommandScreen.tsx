@@ -72,7 +72,7 @@ export function CommandScreen({ onRefreshDashboard }: Props) {
       setResult(response);
       if (!customText) setInstruction('');
       speakSummary(response.voice_summary);
-      await onRefreshDashboard();
+      void onRefreshDashboard();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Coordination failed');
     } finally {

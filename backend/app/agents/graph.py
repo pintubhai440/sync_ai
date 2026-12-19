@@ -38,43 +38,43 @@ def _normalize_iso(raw: str | None, fallback_hours: int = 1) -> str:
 
 def build_task_coordination_graph(db: Session):
     """
-    Quota-efficient, parallelized LangGraph StateGraph (max 2 Gemini calls/run):
-    1. Coordinator Agent (intent decomposition & delegation)
-    2. Information Retrieval Agent (PostgreSQL + Authorized Google Workspace)
-    3. Scheduling & Conflict Agent (overlap math + unified conflict/schedule/action reasoning)
+    Ultra-fast, parallelized LangGraph StateGraph (max 1 Gemini call/run):
+    1. Coordinator Agent (instant intent decomposition & delegation)
+    2. Information Retrieval Agent (PostgreSQL + cached/parallel Google Workspace)
+    3. Scheduling & Conflict Agent (overlap math + unified Gemini conflict/schedule/action reasoning)
     4 & 5. Task-Planning Agent + Reminder Agent (parallel validation & approval staging)
     6. Coordinator Synthesis (executive summary & TTS script)
     """
 
     def coordinator_node(state: AgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
-        system_prompt = (
-            "You are the Coordinator Agent of a Personal AI Task Coordination Mobile Platform. "
-            "Decompose the user's request and choose ONLY the needed specialized agents:\n"
-            "- 'information_retrieval': always needed\n"
-            "- 'scheduling_conflict': needed for schedule/time/conflict checks or new events\n"
-            "- 'task_planning': needed when creating calendar events or tasks\n"
-            "- 'reminder': needed ONLY when user asks for reminders, alerts, or timed follow-ups\n\n"
-            'Return strict JSON: {"plan_summary": "1 sentence plan", "agents": ["information_retrieval", ...]}'
-        )
-        prompt = (
-            f"Time ({state['timezone_name']}): {state['current_time_iso']}\n"
-            f"Mode: {state['input_mode']} | Request: {state['instruction']}"
-        )
-        result = generate_structured_json(system_prompt, prompt, fast_mode=True)
-        agents = result.get("agents") or [
-            "information_retrieval",
-            "scheduling_conflict",
-            "task_planning",
-            "reminder",
-        ]
-        if "information_retrieval" not in agents:
-            agents.insert(0, "information_retrieval")
+        lower = state["instruction"].lower()
 
-        plan_summary = result.get(
-            "plan_summary",
-            "Coordinating retrieval, conflict analysis, task planning, and reminder agents.",
+        agents = ["information_retrieval"]
+        wants_reminder = any(
+            kw in lower
+            for kw in (
+                "remind",
+                "reminder",
+                "alert",
+                "notify",
+                "notification",
+                "ping",
+                "alarm",
+                "yaad",
+                "before",
+                "prior",
+            )
         )
+        agents.extend(["scheduling_conflict", "task_planning"])
+        if wants_reminder:
+            agents.append("reminder")
+
+        if wants_reminder:
+            plan_summary = "Delegating retrieval, conflict detection, task/event staging, and mobile push reminder setup."
+        else:
+            plan_summary = "Delegating retrieval, schedule conflict analysis, and prioritized task/event staging."
+
         elapsed = int((time.perf_counter() - t0) * 1000)
 
         return {
@@ -214,10 +214,10 @@ def build_task_coordination_graph(db: Session):
                     )
 
         system_prompt = (
-            "You are the Scheduling, Conflict-Detection, and Action-Planning engine for Sync AI. "
-            "Analyze the user's request against existing events, tasks, and emails. "
-            "Detect overlapping or transition conflicts, propose prioritized schedule blocks, "
-            "stage calendar/task proposals (max 3), and stage reminder proposals (max 2) if requested.\n\n"
+            "You are Sync AI's Scheduling, Conflict-Detection, and Action-Planning engine. "
+            "Check the request against existing events, tasks, and emails. "
+            "Detect overlaps, suggest priority schedule slots, propose up to 3 calendar/task actions, "
+            "and propose up to 2 reminders ONLY if requested. Keep all text concise (<=15 words).\n\n"
             "Return strict JSON:\n"
             "{\n"
             '  "conflicts": [{"title": "...", "severity": "high|medium|low", "reason": "...", "resolution": "..."}],\n'
@@ -226,16 +226,42 @@ def build_task_coordination_graph(db: Session):
             '  "proposed_reminders": [{"title": "...", "remind_at": "ISO-8601", "priority": "high|medium|low", "channel": "mobile_push"}]\n'
             "}"
         )
+        compact_events = [
+            {
+                "title": ev.get("title"),
+                "start": ev.get("start_time"),
+                "end": ev.get("end_time"),
+                "loc": ev.get("location", ""),
+            }
+            for ev in state["retrieved_events"][:10]
+        ]
+        compact_tasks = [
+            {
+                "title": t.get("title"),
+                "priority": t.get("priority"),
+                "status": t.get("status"),
+                "due": t.get("due_at"),
+            }
+            for t in state["retrieved_tasks"][:8]
+        ]
+        compact_emails = [
+            {
+                "subject": em.get("subject", ""),
+                "date": em.get("date", ""),
+                "snippet": str(em.get("snippet", ""))[:140],
+            }
+            for em in state["gmail_highlights"][:4]
+            if "error" not in em
+        ]
         prompt = json.dumps(
             {
                 "now": state["current_time_iso"],
                 "tz": state["timezone_name"],
                 "request": state["instruction"],
-                "delegated_agents": state.get("delegate_agents", []),
-                "events": state["retrieved_events"][:12],
-                "tasks": state["retrieved_tasks"][:10],
-                "emails": state["gmail_highlights"][:4],
-                "overlaps": deterministic_conflicts,
+                "events": compact_events,
+                "tasks": compact_tasks,
+                "emails": compact_emails,
+                "overlaps": deterministic_conflicts[:5],
             },
             default=str,
         )
