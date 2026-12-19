@@ -1,20 +1,23 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import * as Speech from 'expo-speech';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { Calendar, CheckSquare, Clock, Home, Settings } from 'lucide-react-native';
+import { ArrowLeft, BarChart3, Calendar, CheckSquare, Clock, Home } from 'lucide-react-native';
 import { FloatingApprovalCard } from './src/components/FloatingApprovalCard';
+import { ProfileDrawer } from './src/components/ProfileDrawer';
 import { SyncHeader } from './src/components/SyncHeader';
 import { ApprovalsTasksScreen } from './src/screens/ApprovalsTasksScreen';
 import { CommandScreen } from './src/screens/CommandScreen';
 import { ConnectAppsScreen } from './src/screens/ConnectAppsScreen';
+import { DashboardScreen } from './src/screens/DashboardScreen';
 import { IntegrationsScreen } from './src/screens/IntegrationsScreen';
 import { ScheduleScreen } from './src/screens/ScheduleScreen';
 import { TasksScreen } from './src/screens/TasksScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
 import {
   analyzeAssistantScreen,
+  disconnectGoogleWorkspace,
   fetchDashboard,
   getUserName,
   hasCompletedOnboarding,
@@ -26,7 +29,7 @@ import { initializeNotifications } from './src/services/notifications';
 import { colors } from './src/theme/tokens';
 import type { AssistantAnalyzeResponse, DashboardResponse } from './src/types';
 
-type TabKey = 'tasks' | 'calendar' | 'home' | 'schedule' | 'settings';
+type TabKey = 'tasks' | 'calendar' | 'home' | 'schedule' | 'dashboard';
 type FlowStage = 'loading' | 'welcome' | 'connect_apps' | 'main';
 
 const EMPTY_DASHBOARD: DashboardResponse = {
@@ -49,6 +52,8 @@ export default function App() {
   const [dashboard, setDashboard] = useState<DashboardResponse>(EMPTY_DASHBOARD);
   const [refreshing, setRefreshing] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [profileDrawerOpen, setProfileDrawerOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
 
   const [floatingModalOpen, setFloatingModalOpen] = useState(false);
   const [floatingLoading, setFloatingLoading] = useState(false);
@@ -107,6 +112,20 @@ export default function App() {
     setActiveTab('home');
   };
 
+  const handleLogout = async () => {
+    Speech.stop();
+    try {
+      await disconnectGoogleWorkspace();
+    } catch {
+      // Proceed cleanly even if backend unreachable
+    }
+    await setCompletedOnboarding(false);
+    setProfileDrawerOpen(false);
+    setSettingsModalOpen(false);
+    setStage('welcome');
+    void loadDashboard();
+  };
+
   if (stage === 'loading') {
     return (
       <SafeAreaProvider>
@@ -161,7 +180,7 @@ export default function App() {
 
         <SyncHeader
           userName={userName}
-          onPressAvatar={() => setActiveTab('settings')}
+          onPressAvatar={() => setProfileDrawerOpen(true)}
           onPressBrand={() => setActiveTab('home')}
           showVoiceToggle={activeTab === 'home'}
           voiceEnabled={voiceEnabled}
@@ -205,7 +224,7 @@ export default function App() {
               onRefreshDashboard={loadDashboard}
               onOpenCalendar={() => setActiveTab('calendar')}
               onOpenApprovals={() => setActiveTab('schedule')}
-              onOpenSettings={() => setActiveTab('settings')}
+              onOpenSettings={() => setSettingsModalOpen(true)}
             />
           )}
           {activeTab === 'schedule' && (
@@ -216,15 +235,19 @@ export default function App() {
               onRefresh={loadDashboard}
             />
           )}
-          {activeTab === 'settings' && (
-            <IntegrationsScreen
-              userName={userName}
-              googleIntegration={dashboard.google_integration}
+          {activeTab === 'dashboard' && (
+            <DashboardScreen
+              events={dashboard.events}
+              tasks={dashboard.tasks}
+              reminders={dashboard.reminders}
+              approvals={dashboard.approvals}
               agentRuns={dashboard.agent_runs}
+              googleIntegration={dashboard.google_integration}
               refreshing={refreshing}
               onRefresh={loadDashboard}
-              onOpenOnboarding={() => setStage('welcome')}
-              onTestFloatingAssistant={(sample) => void triggerFloatingAnalysis(sample)}
+              onOpenSchedule={() => setActiveTab('schedule')}
+              onOpenTasks={() => setActiveTab('tasks')}
+              onOpenSettings={() => setSettingsModalOpen(true)}
             />
           )}
         </View>
@@ -277,16 +300,65 @@ export default function App() {
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.tabItem} onPress={() => setActiveTab('settings')}>
-            <Settings
+          <TouchableOpacity style={styles.tabItem} onPress={() => setActiveTab('dashboard')}>
+            <BarChart3
               size={20}
-              color={activeTab === 'settings' ? colors.primary : colors.onSurfaceMuted}
+              color={activeTab === 'dashboard' ? colors.primary : colors.onSurfaceMuted}
             />
-            <Text style={[styles.tabLabel, activeTab === 'settings' && styles.tabLabelActive]}>
-              Settings
+            <Text style={[styles.tabLabel, activeTab === 'dashboard' && styles.tabLabelActive]}>
+              Dashboard
             </Text>
           </TouchableOpacity>
         </View>
+
+        <ProfileDrawer
+          visible={profileDrawerOpen}
+          userName={userName}
+          googleConnected={dashboard.google_integration.connected}
+          googleEmail={dashboard.google_integration.connected_email}
+          tasksCount={dashboard.tasks.length}
+          eventsCount={dashboard.events.length}
+          onClose={() => setProfileDrawerOpen(false)}
+          onUpdateUserName={(updated) => setUserNameState(updated)}
+          onOpenSettings={() => setSettingsModalOpen(true)}
+          onLogout={handleLogout}
+        />
+
+        <Modal
+          visible={settingsModalOpen}
+          animationType="slide"
+          onRequestClose={() => setSettingsModalOpen(false)}
+        >
+          <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+            <View style={styles.modalHeader}>
+              <TouchableOpacity
+                style={styles.backBtn}
+                onPress={() => setSettingsModalOpen(false)}
+                accessibilityLabel="Back"
+              >
+                <ArrowLeft size={19} color={colors.onSurface} />
+                <Text style={styles.backText}>Back</Text>
+              </TouchableOpacity>
+              <Text style={styles.modalHeaderTitle}>Settings</Text>
+              <View style={styles.headerSpacer} />
+            </View>
+            <IntegrationsScreen
+              userName={userName}
+              googleIntegration={dashboard.google_integration}
+              agentRuns={dashboard.agent_runs}
+              refreshing={refreshing}
+              onRefresh={loadDashboard}
+              onOpenOnboarding={() => {
+                setSettingsModalOpen(false);
+                setStage('welcome');
+              }}
+              onTestFloatingAssistant={(sample) => {
+                setSettingsModalOpen(false);
+                void triggerFloatingAnalysis(sample);
+              }}
+            />
+          </SafeAreaView>
+        </Modal>
 
         <FloatingApprovalCard
           visible={floatingModalOpen}
@@ -349,5 +421,35 @@ const styles = StyleSheet.create({
     color: colors.onPrimary,
     fontSize: 9,
     fontWeight: '700',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    height: 52,
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  backBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minWidth: 74,
+    minHeight: 40,
+  },
+  backText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.onSurface,
+  },
+  modalHeaderTitle: {
+    fontSize: 15.5,
+    fontWeight: '700',
+    color: colors.onSurface,
+  },
+  headerSpacer: {
+    minWidth: 74,
   },
 });
