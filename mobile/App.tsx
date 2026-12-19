@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
+import * as Speech from 'expo-speech';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Calendar, CheckSquare, Clock, Home, Settings } from 'lucide-react-native';
@@ -47,6 +48,7 @@ export default function App() {
   const [userName, setUserNameState] = useState('Alex');
   const [dashboard, setDashboard] = useState<DashboardResponse>(EMPTY_DASHBOARD);
   const [refreshing, setRefreshing] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
 
   const [floatingModalOpen, setFloatingModalOpen] = useState(false);
   const [floatingLoading, setFloatingLoading] = useState(false);
@@ -161,6 +163,14 @@ export default function App() {
           userName={userName}
           onPressAvatar={() => setActiveTab('settings')}
           onPressBrand={() => setActiveTab('home')}
+          showVoiceToggle={activeTab === 'home'}
+          voiceEnabled={voiceEnabled}
+          onToggleVoice={() => {
+            setVoiceEnabled((prev) => {
+              if (prev) Speech.stop();
+              return !prev;
+            });
+          }}
         />
 
         <View style={styles.body}>
@@ -187,10 +197,14 @@ export default function App() {
               events={dashboard.events}
               tasks={dashboard.tasks}
               approvals={dashboard.approvals}
+              googleConnected={dashboard.google_integration.connected}
+              gmailHighlights={dashboard.gmail_highlights || []}
+              voiceEnabled={voiceEnabled}
               refreshing={refreshing}
               onRefreshDashboard={loadDashboard}
               onOpenCalendar={() => setActiveTab('calendar')}
               onOpenApprovals={() => setActiveTab('schedule')}
+              onOpenSettings={() => setActiveTab('settings')}
             />
           )}
           {activeTab === 'schedule' && (

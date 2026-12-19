@@ -35,6 +35,7 @@ from app.services.gemini_client import GeminiNotConfiguredError, transcribe_audi
 from app.services.google_workspace import (
     build_google_auth_url,
     exchange_code_and_store,
+    fetch_live_google_context,
     invalidate_google_context_cache,
     is_google_oauth_configured,
     sync_google_workspace_to_db,
@@ -147,12 +148,14 @@ def upsert_user_session(payload: SessionUpsertRequest, db: Session = Depends(get
 def coordinate_tasks(payload: CoordinateRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
     _ensure_user(db, payload.user_id)
     try:
+        history = [{"role": t.role, "text": t.text} for t in payload.chat_history[-8:]]
         return run_coordination_pipeline(
             db=db,
             user_id=payload.user_id,
             instruction=payload.instruction.strip(),
             input_mode=payload.input_mode,
             timezone_name=payload.timezone_name,
+            chat_history=history,
         )
     except GeminiNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -166,6 +169,7 @@ async def transcribe_voice(
     user_id: str = Form("demo-user"),
     timezone_name: str = Form("Asia/Kolkata"),
     auto_coordinate: bool = Form(True),
+    chat_history_json: str = Form("[]"),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     _ensure_user(db, user_id)
@@ -175,7 +179,16 @@ async def transcribe_voice(
     if len(audio_bytes) > 15 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Audio file exceeds 15MB limit.")
 
-    mime_type = audio.content_type or "audio/mp4"
+    raw_ct = (audio.content_type or "").split(";")[0].strip().lower()
+    mime_map = {
+        "": "audio/mp4",
+        "application/octet-stream": "audio/mp4",
+        "audio/m4a": "audio/mp4",
+        "audio/x-m4a": "audio/mp4",
+        "audio/mp3": "audio/mpeg",
+    }
+    mime_type = mime_map.get(raw_ct, raw_ct)
+
     try:
         transcript = transcribe_audio_bytes(audio_bytes=audio_bytes, mime_type=mime_type)
     except GeminiNotConfiguredError as exc:
@@ -186,6 +199,16 @@ async def transcribe_voice(
     if not transcript:
         raise HTTPException(status_code=422, detail="Could not transcribe spoken audio. Please speak clearly.")
 
+    parsed_history: list[dict[str, str]] = []
+    try:
+        raw_hist = json.loads(chat_history_json or "[]")
+        if isinstance(raw_hist, list):
+            for item in raw_hist[-8:]:
+                if isinstance(item, dict) and item.get("role") in ("user", "assistant") and item.get("text"):
+                    parsed_history.append({"role": str(item["role"]), "text": str(item["text"])[:2000]})
+    except Exception:
+        parsed_history = []
+
     coordination = None
     if auto_coordinate:
         coordination = run_coordination_pipeline(
@@ -194,6 +217,7 @@ async def transcribe_voice(
             instruction=transcript,
             input_mode="voice",
             timezone_name=timezone_name,
+            chat_history=parsed_history,
         )
 
     return {
@@ -246,12 +270,23 @@ def get_dashboard(user_id: str = Query("demo-user"), db: Session = Depends(get_d
         .first()
     )
 
+    gmail_highlights: list[dict[str, Any]] = []
+    if google_conn:
+        try:
+            g_ctx = fetch_live_google_context(db, user_id)
+            gmail_highlights = [
+                em for em in g_ctx.get("gmail_highlights", []) if "error" not in em
+            ][:8]
+        except Exception:
+            gmail_highlights = []
+
     return {
         "google_integration": {
             "oauth_configured_on_server": is_google_oauth_configured(),
             "connected": bool(google_conn),
             "connected_email": google_conn.connected_email if google_conn else None,
         },
+        "gmail_highlights": gmail_highlights,
         "events": [
             {
                 "id": ev.id,

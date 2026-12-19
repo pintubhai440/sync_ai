@@ -123,8 +123,8 @@ def generate_structured_json(
                 config = types.GenerateContentConfig(
                     system_instruction=system_instruction,
                     response_mime_type="application/json",
-                    temperature=0.2,
-                    max_output_tokens=900,
+                    temperature=0.25,
+                    max_output_tokens=1600,
                     thinking_config=types.ThinkingConfig(thinking_level="minimal"),
                 )
                 response = client.models.generate_content(
@@ -142,8 +142,8 @@ def generate_structured_json(
         fallback_config = types.GenerateContentConfig(
             system_instruction=system_instruction,
             response_mime_type="application/json",
-            temperature=0.2,
-            max_output_tokens=900,
+            temperature=0.25,
+            max_output_tokens=1600,
         )
         response = client.models.generate_content(
             model=model_name,
@@ -157,18 +157,34 @@ def generate_structured_json(
 
 def transcribe_audio_bytes(audio_bytes: bytes, mime_type: str) -> str:
     settings = get_settings()
+    candidates: list[str] = []
+    for m in (settings.gemini_transcribe_model, settings.gemini_model, "gemini-2.5-flash"):
+        if m and m not in candidates:
+            candidates.append(m)
 
     def _call(client: genai.Client) -> str:
-        response = client.models.generate_content(
-            model=settings.gemini_transcribe_model,
-            contents=[
-                types.Part.from_bytes(data=audio_bytes, mime_type=mime_type),
-                (
-                    "Transcribe this spoken user instruction cleanly into plain text. "
-                    "Preserve exact dates, times, names, and locations. Return only the transcript text."
-                ),
-            ],
-        )
-        return (response.text or "").strip()
+        last_exc: Exception | None = None
+        for model_name in candidates:
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=[
+                        types.Part.from_bytes(data=audio_bytes, mime_type=mime_type),
+                        (
+                            "Transcribe this spoken user instruction cleanly into plain text. "
+                            "The speaker may use English, Hindi, or Hinglish. "
+                            "Preserve exact dates, times, names, and locations. Return only the transcript text."
+                        ),
+                    ],
+                )
+                return (response.text or "").strip()
+            except Exception as exc:
+                last_exc = exc
+                if _is_retryable_key_error(exc):
+                    raise
+                continue
+        if last_exc:
+            raise last_exc
+        return ""
 
     return _execute_with_key_failover(_call)

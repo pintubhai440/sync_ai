@@ -13,44 +13,96 @@ from app.services.gemini_client import generate_structured_json
 from app.services.google_workspace import fetch_live_google_context
 
 
-def _safe_tz_now(tz_name: str) -> datetime:
+def _safe_tz(tz_name: str) -> ZoneInfo:
     try:
-        return datetime.now(ZoneInfo(tz_name))
+        return ZoneInfo(tz_name or "Asia/Kolkata")
     except Exception:
-        return datetime.now(timezone.utc)
+        return ZoneInfo("Asia/Kolkata")
+
+
+def _safe_tz_now(tz_name: str) -> datetime:
+    return datetime.now(_safe_tz(tz_name))
+
+
+def _parse_dt(raw: Any, tz: ZoneInfo) -> datetime | None:
+    if not raw:
+        return None
+    text = str(raw).strip()
+    try:
+        if len(text) == 10 and text[4] == "-" and text[7] == "-":
+            return datetime.fromisoformat(f"{text}T09:00:00").replace(tzinfo=tz)
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=tz)
+        return dt.astimezone(tz)
+    except ValueError:
+        return None
 
 
 def _check_overlap(start_a: datetime, end_a: datetime, start_b: datetime, end_b: datetime) -> bool:
     return start_a < end_b and end_a > start_b
 
 
-def _normalize_iso(raw: str | None, fallback_hours: int = 1) -> str:
-    if raw:
-        try:
-            dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            return dt.isoformat()
-        except ValueError:
-            pass
-    return (datetime.now(timezone.utc) + timedelta(hours=fallback_hours)).isoformat()
+def _normalize_iso(raw: str | None, tz: ZoneInfo, fallback_hours: int = 1) -> str:
+    parsed = _parse_dt(raw, tz)
+    if parsed is not None:
+        return parsed.isoformat()
+    return (datetime.now(tz) + timedelta(hours=fallback_hours)).isoformat()
+
+
+def _detect_intent(instruction: str) -> str:
+    lower = instruction.lower()
+    mutation_markers = (
+        "add ",
+        "add\n",
+        "create ",
+        "schedule ",
+        "book ",
+        "set ",
+        "remind",
+        "reminder",
+        "alarm",
+        "yaad",
+        "reschedule",
+        "postpone",
+        "move ",
+        "cancel",
+        "fix ",
+        "jodo",
+        "banao",
+        "lagao",
+        "karo",
+        "krdo",
+        "kar do",
+    )
+    if any(m in lower for m in mutation_markers):
+        if any(q in lower for q in ("report", "kya hai", "what", "list", "show", "batao", "dikhao", "summary", "check")):
+            if not any(a in lower for a in ("add", "create", "schedule", "book", "remind", "set ", "reschedule", "postpone")):
+                return "report"
+        return "schedule_mutation"
+    if any(m in lower for m in ("gmail", "email", "mail", "inbox", "message")):
+        return "email_query"
+    if any(m in lower for m in ("report", "schedule", "meeting", "agenda", "today", "aaj", "tomorrow", "kal", "task", "conflict", "kya", "batao", "show", "list", "summary")):
+        return "report"
+    return "general_chat"
 
 
 def build_task_coordination_graph(db: Session):
     """
-    Ultra-fast, parallelized LangGraph StateGraph (max 1 Gemini call/run):
-    1. Coordinator Agent (instant intent decomposition & delegation)
-    2. Information Retrieval Agent (PostgreSQL + cached/parallel Google Workspace)
-    3. Scheduling & Conflict Agent (overlap math + unified Gemini conflict/schedule/action reasoning)
-    4 & 5. Task-Planning Agent + Reminder Agent (parallel validation & approval staging)
-    6. Coordinator Synthesis (executive summary & TTS script)
+    Conversational Multi-Agent LangGraph StateGraph:
+    1. Coordinator Agent (intent classification & agent delegation)
+    2. Information Retrieval Agent (PostgreSQL + Google Calendar, Tasks & Gmail)
+    3. Scheduling & Conflict Agent (local-timezone overlap math + conversational Gemini reasoning)
+    4 & 5. Task-Planning Agent + Reminder Agent (parallel validation & HITL approval staging)
+    6. Coordinator Synthesis (unified conversational reply + unique spoken voice_summary)
     """
 
     def coordinator_node(state: AgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
         lower = state["instruction"].lower()
+        intent_type = _detect_intent(state["instruction"])
 
-        agents = ["information_retrieval"]
+        agents = ["information_retrieval", "scheduling_conflict"]
         wants_reminder = any(
             kw in lower
             for kw in (
@@ -62,22 +114,28 @@ def build_task_coordination_graph(db: Session):
                 "ping",
                 "alarm",
                 "yaad",
-                "before",
-                "prior",
             )
         )
-        agents.extend(["scheduling_conflict", "task_planning"])
+        if intent_type == "schedule_mutation":
+            agents.append("task_planning")
         if wants_reminder:
             agents.append("reminder")
 
-        if wants_reminder:
-            plan_summary = "Delegating retrieval, conflict detection, task/event staging, and mobile push reminder setup."
+        if intent_type == "email_query":
+            plan_summary = "Retrieving Gmail inbox, calendar, and task context to summarize emails."
+        elif intent_type == "report":
+            plan_summary = "Retrieving today's meetings, tasks, and Gmail context for a schedule report."
+        elif wants_reminder:
+            plan_summary = "Coordinating schedule check, conflict validation, task/event staging, and reminder setup."
+        elif intent_type == "schedule_mutation":
+            plan_summary = "Coordinating conflict check and staging requested calendar/task actions for approval."
         else:
-            plan_summary = "Delegating retrieval, schedule conflict analysis, and prioritized task/event staging."
+            plan_summary = "Analyzing user request with live calendar, task, and Gmail workspace context."
 
         elapsed = int((time.perf_counter() - t0) * 1000)
 
         return {
+            "intent_type": intent_type,
             "coordinator_plan": plan_summary,
             "delegate_agents": agents,
             "trace": [
@@ -86,7 +144,7 @@ def build_task_coordination_graph(db: Session):
                     "status": "completed",
                     "duration_ms": elapsed,
                     "summary": plan_summary,
-                    "details": {"delegated_agents": agents},
+                    "details": {"intent_type": intent_type, "delegated_agents": agents},
                 }
             ],
         }
@@ -97,23 +155,23 @@ def build_task_coordination_graph(db: Session):
 
         db_events = (
             db.query(ScheduleEvent)
-            .filter(ScheduleEvent.user_id == user_id)
+            .filter(ScheduleEvent.user_id == user_id, ScheduleEvent.status != "cancelled")
             .order_by(ScheduleEvent.start_time.asc())
-            .limit(25)
+            .limit(40)
             .all()
         )
         db_tasks = (
             db.query(TaskItem)
             .filter(TaskItem.user_id == user_id)
             .order_by(TaskItem.created_at.desc())
-            .limit(25)
+            .limit(30)
             .all()
         )
         db_reminders = (
             db.query(ReminderItem)
             .filter(ReminderItem.user_id == user_id)
             .order_by(ReminderItem.remind_at.asc())
-            .limit(15)
+            .limit(20)
             .all()
         )
 
@@ -131,9 +189,9 @@ def build_task_coordination_graph(db: Session):
             for ev in db_events
         ]
 
-        known_ext_ids = {ev.external_id for ev in db_events if ev.external_id}
+        known_event_ext_ids = {ev.external_id for ev in db_events if ev.external_id}
         for gev in google_ctx.get("calendar_events", []):
-            if "error" not in gev and gev.get("external_id") not in known_ext_ids:
+            if "error" not in gev and gev.get("external_id") not in known_event_ext_ids:
                 events_list.append(gev)
 
         tasks_list = [
@@ -147,6 +205,21 @@ def build_task_coordination_graph(db: Session):
             }
             for t in db_tasks
         ]
+
+        known_task_ext_ids = {t.external_id for t in db_tasks if t.external_id}
+        for gt in google_ctx.get("google_tasks", []):
+            if "error" not in gt and gt.get("external_id") not in known_task_ext_ids:
+                tasks_list.append(
+                    {
+                        "id": None,
+                        "title": gt.get("title", "Untitled Task"),
+                        "priority": "medium",
+                        "status": gt.get("status", "pending"),
+                        "due_at": gt.get("due"),
+                        "source_app": "google_tasks",
+                    }
+                )
+
         reminders_list = [
             {
                 "id": r.id,
@@ -157,6 +230,7 @@ def build_task_coordination_graph(db: Session):
             for r in db_reminders
         ]
         gmail_list = google_ctx.get("gmail_highlights", [])
+        valid_emails = [em for em in gmail_list if "error" not in em]
 
         elapsed = int((time.perf_counter() - t0) * 1000)
         return {
@@ -172,7 +246,7 @@ def build_task_coordination_graph(db: Session):
                     "duration_ms": elapsed,
                     "summary": (
                         f"Retrieved {len(events_list)} events, {len(tasks_list)} tasks, "
-                        f"{len(reminders_list)} reminders, and {len(gmail_list)} email highlights."
+                        f"{len(reminders_list)} reminders, and {len(valid_emails)} Gmail message(s)."
                     ),
                     "details": {"google_connected": google_ctx["connected"]},
                 }
@@ -181,25 +255,20 @@ def build_task_coordination_graph(db: Session):
 
     def scheduling_conflict_node(state: AgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
+        tz = _safe_tz(state["timezone_name"])
+        now_local = _safe_tz_now(state["timezone_name"])
+        today_date = now_local.date()
 
         parsed_events: list[tuple[dict[str, Any], datetime, datetime]] = []
-        deterministic_conflicts: list[dict[str, Any]] = []
         for ev in state.get("retrieved_events", []):
-            try:
-                s_raw = ev.get("start_time")
-                e_raw = ev.get("end_time")
-                if not s_raw or not e_raw:
-                    continue
-                if len(str(s_raw)) == 10:
-                    s_dt = datetime.fromisoformat(f"{s_raw}T09:00:00+00:00")
-                    e_dt = datetime.fromisoformat(f"{e_raw}T10:00:00+00:00")
-                else:
-                    s_dt = datetime.fromisoformat(str(s_raw).replace("Z", "+00:00"))
-                    e_dt = datetime.fromisoformat(str(e_raw).replace("Z", "+00:00"))
+            s_dt = _parse_dt(ev.get("start_time"), tz)
+            e_dt = _parse_dt(ev.get("end_time"), tz)
+            if s_dt and e_dt:
                 parsed_events.append((ev, s_dt, e_dt))
-            except ValueError:
-                continue
 
+        parsed_events.sort(key=lambda item: item[1])
+
+        deterministic_conflicts: list[dict[str, Any]] = []
         for i in range(len(parsed_events)):
             for j in range(i + 1, len(parsed_events)):
                 ev_a, sa, ea = parsed_events[i]
@@ -207,34 +276,42 @@ def build_task_coordination_graph(db: Session):
                 if _check_overlap(sa, ea, sb, eb):
                     deterministic_conflicts.append(
                         {
+                            "date": sa.date().isoformat(),
                             "event_a": ev_a["title"],
                             "event_b": ev_b["title"],
-                            "reason": f"Overlapping time between '{ev_a['title']}' and '{ev_b['title']}'.",
+                            "reason": (
+                                f"Overlapping time on {sa.strftime('%b %d')} between "
+                                f"'{ev_a['title']}' ({sa.strftime('%I:%M %p').lstrip('0')}) and "
+                                f"'{ev_b['title']}' ({sb.strftime('%I:%M %p').lstrip('0')})."
+                            ),
                         }
                     )
 
-        system_prompt = (
-            "You are Sync AI's Scheduling, Conflict-Detection, and Action-Planning engine. "
-            "Check the request against existing events, tasks, and emails. "
-            "Detect overlaps, suggest priority schedule slots, propose up to 3 calendar/task actions, "
-            "and propose up to 2 reminders ONLY if requested. Keep all text concise (<=15 words).\n\n"
-            "Return strict JSON:\n"
-            "{\n"
-            '  "conflicts": [{"title": "...", "severity": "high|medium|low", "reason": "...", "resolution": "..."}],\n'
-            '  "suggested_schedule": [{"title": "...", "start_time": "ISO-8601", "end_time": "ISO-8601", "priority": "high|medium|low", "notes": "..."}],\n'
-            '  "proposed_actions": [{"action_type": "create_calendar_event|create_task", "summary": "...", "priority": "high|medium|low", "conflict_warning": "", "payload": {"title": "...", "description": "...", "start_time": "ISO-8601", "end_time": "ISO-8601", "location": "", "priority": "high|medium|low", "due_at": null}}],\n'
-            '  "proposed_reminders": [{"title": "...", "remind_at": "ISO-8601", "priority": "high|medium|low", "channel": "mobile_push"}]\n'
-            "}"
-        )
-        compact_events = [
-            {
+        def _fmt_ev(ev: dict[str, Any], s_dt: datetime, e_dt: datetime) -> dict[str, Any]:
+            return {
                 "title": ev.get("title"),
-                "start": ev.get("start_time"),
-                "end": ev.get("end_time"),
-                "loc": ev.get("location", ""),
+                "date": s_dt.date().isoformat(),
+                "start_local": s_dt.strftime("%I:%M %p").lstrip("0"),
+                "end_local": e_dt.strftime("%I:%M %p").lstrip("0"),
+                "start_iso": s_dt.isoformat(),
+                "end_iso": e_dt.isoformat(),
+                "location": ev.get("location", ""),
+                "source": ev.get("source_app", "calendar"),
             }
-            for ev in state["retrieved_events"][:10]
+
+        today_events = [
+            _fmt_ev(ev, s_dt, e_dt)
+            for ev, s_dt, e_dt in parsed_events
+            if s_dt.date() == today_date
         ]
+        upcoming_events = [
+            _fmt_ev(ev, s_dt, e_dt)
+            for ev, s_dt, e_dt in parsed_events
+            if s_dt.date() >= today_date
+        ][:20]
+        if not upcoming_events:
+            upcoming_events = [_fmt_ev(ev, s_dt, e_dt) for ev, s_dt, e_dt in parsed_events[-10:]]
+
         compact_tasks = [
             {
                 "title": t.get("title"),
@@ -242,34 +319,77 @@ def build_task_coordination_graph(db: Session):
                 "status": t.get("status"),
                 "due": t.get("due_at"),
             }
-            for t in state["retrieved_tasks"][:8]
+            for t in state["retrieved_tasks"][:12]
+        ]
+        compact_reminders = [
+            {
+                "title": r.get("title"),
+                "remind_at": _parse_dt(r.get("remind_at"), tz).strftime("%Y-%m-%d %I:%M %p")
+                if _parse_dt(r.get("remind_at"), tz)
+                else r.get("remind_at"),
+                "status": r.get("status"),
+            }
+            for r in state["retrieved_reminders"][:8]
         ]
         compact_emails = [
             {
                 "subject": em.get("subject", ""),
+                "from": em.get("from", ""),
                 "date": em.get("date", ""),
-                "snippet": str(em.get("snippet", ""))[:140],
+                "snippet": str(em.get("snippet", ""))[:180],
             }
-            for em in state["gmail_highlights"][:4]
+            for em in state["gmail_highlights"][:8]
             if "error" not in em
         ]
+
+        system_prompt = (
+            "You are Sync AI, a smart conversational AI assistant for personal scheduling, tasks, and Gmail.\n"
+            "Follow these rules strictly:\n"
+            "1. Match the user's language (clear English, or Hinglish/Hindi if the user writes in Hinglish/Hindi).\n"
+            "2. Answer the user's EXACT request directly in `assistant_reply` using the provided `today_events`, `upcoming_events`, `tasks`, `reminders`, and `emails` (Gmail).\n"
+            "   - If the user asks for today's scheduled meetings report (e.g. 'aaj ka scheduled meeting ka report do'), list today's events clearly with exact local times and locations (or clearly say no meetings are scheduled today). Mention pending tasks if helpful.\n"
+            "   - If the user asks about Gmail / emails (and `google_connected` is false or `emails` is empty), politely tell them to connect Gmail in Settings/Integrations; if emails exist, summarize the relevant subjects, senders, and deadlines clearly.\n"
+            "3. `proposed_actions` and `proposed_reminders`: ONLY populate these when the user explicitly asks to add, schedule, create, or set a meeting, task, or reminder. You may stage up to 6 `proposed_actions` (so multi-meeting requests like adding 2-5 meetings work in one turn) and up to 4 `proposed_reminders`. If the user only asked a question, report, or email check, return `[]` for both!\n"
+            "4. `conflicts`: ONLY include conflicts relevant to the date/timeframe the user asked about or the new meetings they are adding. Do NOT repeat unrelated future conflicts if the user only asked for today's report or Gmail summary.\n"
+            "5. `voice_summary`: Write a natural, conversational 1-2 sentence spoken response that directly answers THIS specific question (e.g., 'Today you have 2 meetings: ...' or 'I staged 2 meetings for tomorrow at 10 AM and 4 PM.'). NEVER repeat generic boilerplate.\n\n"
+            "Return strict JSON:\n"
+            "{\n"
+            '  "assistant_reply": "Helpful multi-line conversational answer",\n'
+            '  "voice_summary": "Unique natural 1-2 sentence TTS answer for this exact query",\n'
+            '  "conflicts": [{"title": "...", "severity": "high|medium|low", "reason": "...", "resolution": "..."}],\n'
+            '  "suggested_schedule": [{"title": "...", "start_time": "ISO-8601", "end_time": "ISO-8601", "priority": "high|medium|low", "notes": "..."}],\n'
+            '  "proposed_actions": [{"action_type": "create_calendar_event|create_task", "summary": "...", "priority": "high|medium|low", "conflict_warning": "", "payload": {"title": "...", "description": "...", "start_time": "ISO-8601", "end_time": "ISO-8601", "location": "", "priority": "high|medium|low", "due_at": null}}],\n'
+            '  "proposed_reminders": [{"title": "...", "remind_at": "ISO-8601", "priority": "high|medium|low", "channel": "mobile_push"}]\n'
+            "}"
+        )
+
         prompt = json.dumps(
             {
-                "now": state["current_time_iso"],
+                "now_local": now_local.isoformat(),
+                "today_date": today_date.isoformat(),
+                "weekday": now_local.strftime("%A"),
                 "tz": state["timezone_name"],
+                "intent_type": state.get("intent_type", "general_chat"),
+                "google_connected": state.get("google_connected", False),
+                "recent_chat": state.get("chat_history", [])[-6:],
                 "request": state["instruction"],
-                "events": compact_events,
+                "today_events": today_events,
+                "upcoming_events": upcoming_events,
                 "tasks": compact_tasks,
+                "reminders": compact_reminders,
                 "emails": compact_emails,
-                "overlaps": deterministic_conflicts[:5],
+                "detected_overlaps": deterministic_conflicts[:6],
             },
             default=str,
+            ensure_ascii=False,
         )
         result = generate_structured_json(system_prompt, prompt, fast_mode=True)
         conflicts = result.get("conflicts", [])
         suggested_schedule = result.get("suggested_schedule", [])
         planned_actions = result.get("proposed_actions", [])
         planned_reminders = result.get("proposed_reminders", [])
+        llm_reply = str(result.get("assistant_reply") or "").strip()
+        llm_voice = str(result.get("voice_summary") or "").strip()
 
         elapsed = int((time.perf_counter() - t0) * 1000)
         return {
@@ -277,12 +397,17 @@ def build_task_coordination_graph(db: Session):
             "suggested_schedule": suggested_schedule,
             "planned_actions_raw": planned_actions,
             "planned_reminders_raw": planned_reminders,
+            "llm_reply": llm_reply,
+            "llm_voice_summary": llm_voice,
             "trace": [
                 {
                     "agent": "Scheduling & Conflict Agent",
                     "status": "completed",
                     "duration_ms": elapsed,
-                    "summary": f"Detected {len(conflicts)} conflict(s) and prepared {len(suggested_schedule)} schedule suggestion(s).",
+                    "summary": (
+                        f"Analyzed {len(today_events)} event(s) today, {len(upcoming_events)} upcoming, "
+                        f"and {len(compact_emails)} email(s); flagged {len(conflicts)} relevant conflict(s)."
+                    ),
                     "details": {"conflicts": conflicts},
                 }
             ],
@@ -290,9 +415,8 @@ def build_task_coordination_graph(db: Session):
 
     def task_planning_node(state: AgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
+        tz = _safe_tz(state["timezone_name"])
         raw_actions = state.get("planned_actions_raw", [])
-        conflicts = state.get("conflicts_detected", [])
-        default_warn = conflicts[0].get("reason", "") if conflicts else ""
 
         if not raw_actions:
             return {
@@ -302,26 +426,52 @@ def build_task_coordination_graph(db: Session):
                         "agent": "Task-Planning Agent",
                         "status": "skipped",
                         "duration_ms": int((time.perf_counter() - t0) * 1000),
-                        "summary": "No new task or calendar event mutations requested.",
+                        "summary": "Conversational/report request — no new calendar or task mutations staged.",
                         "details": {},
                     }
                 ],
             }
 
+        existing_windows: list[tuple[str, datetime, datetime]] = []
+        for ev in state.get("retrieved_events", []):
+            s_dt = _parse_dt(ev.get("start_time"), tz)
+            e_dt = _parse_dt(ev.get("end_time"), tz)
+            if s_dt and e_dt:
+                existing_windows.append((str(ev.get("title", "Event")), s_dt, e_dt))
+
         proposals: list[dict[str, Any]] = []
-        for item in raw_actions[:3]:
+        for item in raw_actions[:6]:
             payload = dict(item.get("payload") or {})
             action_type = item.get("action_type", "create_task")
+            specific_warn = str(item.get("conflict_warning") or "").strip()
+
             if action_type == "create_calendar_event":
-                payload["start_time"] = _normalize_iso(payload.get("start_time"), fallback_hours=2)
-                payload["end_time"] = _normalize_iso(payload.get("end_time"), fallback_hours=3)
+                start_iso = _normalize_iso(payload.get("start_time"), tz, fallback_hours=2)
+                end_iso = _normalize_iso(payload.get("end_time"), tz, fallback_hours=3)
+                s_dt = _parse_dt(start_iso, tz)
+                e_dt = _parse_dt(end_iso, tz)
+                if s_dt and e_dt and e_dt <= s_dt:
+                    e_dt = s_dt + timedelta(minutes=45)
+                    end_iso = e_dt.isoformat()
+                payload["start_time"] = start_iso
+                payload["end_time"] = end_iso
+
+                if not specific_warn and s_dt and e_dt:
+                    for ex_title, ex_s, ex_e in existing_windows:
+                        if _check_overlap(s_dt, e_dt, ex_s, ex_e):
+                            specific_warn = (
+                                f"Overlaps with '{ex_title}' "
+                                f"({ex_s.strftime('%I:%M %p').lstrip('0')}–{ex_e.strftime('%I:%M %p').lstrip('0')})"
+                            )
+                            break
+
             proposals.append(
                 {
                     "agent_name": "Task-Planning Agent",
                     "action_type": action_type,
                     "summary": item.get("summary") or payload.get("title") or "Proposed Action",
                     "priority": item.get("priority", "medium"),
-                    "conflict_warning": item.get("conflict_warning") or default_warn,
+                    "conflict_warning": specific_warn,
                     "payload": payload,
                 }
             )
@@ -342,6 +492,7 @@ def build_task_coordination_graph(db: Session):
 
     def reminder_node(state: AgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
+        tz = _safe_tz(state["timezone_name"])
         raw_reminders = state.get("planned_reminders_raw", [])
         if not raw_reminders:
             return {
@@ -351,7 +502,7 @@ def build_task_coordination_graph(db: Session):
                         "agent": "Reminder Agent",
                         "status": "skipped",
                         "duration_ms": int((time.perf_counter() - t0) * 1000),
-                        "summary": "No explicit or implicit reminder requested.",
+                        "summary": "No reminder requested.",
                         "details": {},
                     }
                 ],
@@ -366,11 +517,11 @@ def build_task_coordination_graph(db: Session):
                 "conflict_warning": "",
                 "payload": {
                     "title": rem.get("title", "Follow-up reminder"),
-                    "remind_at": _normalize_iso(rem.get("remind_at"), fallback_hours=1),
+                    "remind_at": _normalize_iso(rem.get("remind_at"), tz, fallback_hours=1),
                     "channel": rem.get("channel", "mobile_push"),
                 },
             }
-            for rem in raw_reminders[:2]
+            for rem in raw_reminders[:4]
         ]
 
         elapsed = int((time.perf_counter() - t0) * 1000)
@@ -389,42 +540,33 @@ def build_task_coordination_graph(db: Session):
 
     def synthesizer_node(state: AgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
-        events_count = len(state.get("retrieved_events", []))
-        tasks_count = len(state.get("retrieved_tasks", []))
-        conflicts = state.get("conflicts_detected", [])
-        suggested = state.get("suggested_schedule", [])
         approvals = state.get("proposed_approvals", [])
+        llm_reply = (state.get("llm_reply") or "").strip()
+        llm_voice = (state.get("llm_voice_summary") or "").strip()
 
-        parts: list[str] = [
-            f"Checked {events_count} schedule event(s) and {tasks_count} task(s)."
-        ]
-        if conflicts:
-            conflict_lines = "; ".join(
-                f"{c.get('title', 'Conflict')} ({c.get('resolution', c.get('reason', ''))})"
-                for c in conflicts[:2]
-            )
-            parts.append(f"Detected {len(conflicts)} conflict(s): {conflict_lines}.")
+        if llm_reply:
+            assistant_reply = llm_reply
         else:
-            parts.append("No scheduling conflicts detected.")
+            tz = _safe_tz(state["timezone_name"])
+            now_local = _safe_tz_now(state["timezone_name"])
+            today_events = [
+                ev
+                for ev in state.get("retrieved_events", [])
+                if (_parse_dt(ev.get("start_time"), tz) or now_local).date() == now_local.date()
+            ]
+            if approvals:
+                assistant_reply = f"I staged {len(approvals)} action(s) in Pending Approvals for your confirmation."
+            elif today_events:
+                titles = ", ".join(ev.get("title", "Meeting") for ev in today_events[:4])
+                assistant_reply = f"You have {len(today_events)} event(s) today: {titles}."
+            else:
+                assistant_reply = "Your schedule is clear right now with no events today."
 
-        if suggested:
-            top_slots = "; ".join(
-                f"{s.get('title', 'Block')} [{s.get('priority', 'medium')}]"
-                for s in suggested[:3]
-            )
-            parts.append(f"Recommended schedule: {top_slots}.")
-
-        if approvals:
-            parts.append(
-                f"Staged {len(approvals)} action(s) in Pending Approvals for your confirmation."
-            )
-
-        assistant_reply = " ".join(parts)
-        voice_summary = (
-            f"Found {len(conflicts)} conflict and staged {len(approvals)} action for your approval."
-            if len(conflicts) == 1 and len(approvals) == 1
-            else f"Found {len(conflicts)} conflicts and staged {len(approvals)} actions for your approval."
-        )
+        if llm_voice:
+            voice_summary = llm_voice
+        else:
+            first_sentence = assistant_reply.split("\n")[0].strip()
+            voice_summary = first_sentence[:220]
 
         elapsed = int((time.perf_counter() - t0) * 1000)
         return {
@@ -435,7 +577,7 @@ def build_task_coordination_graph(db: Session):
                     "agent": "Coordinator Synthesis",
                     "status": "completed",
                     "duration_ms": elapsed,
-                    "summary": "Compiled unified schedule advice and approval queue.",
+                    "summary": "Compiled conversational response and unique spoken summary.",
                     "details": {"pending_approvals": len(approvals)},
                 }
             ],
@@ -467,6 +609,7 @@ def run_coordination_pipeline(
     instruction: str,
     input_mode: str = "text",
     timezone_name: str = "Asia/Kolkata",
+    chat_history: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     now_local = _safe_tz_now(timezone_name)
     initial_state: AgentState = {
@@ -475,6 +618,8 @@ def run_coordination_pipeline(
         "input_mode": input_mode,
         "timezone_name": timezone_name,
         "current_time_iso": now_local.isoformat(),
+        "chat_history": chat_history or [],
+        "intent_type": "general_chat",
         "coordinator_plan": "",
         "delegate_agents": [],
         "retrieved_events": [],
@@ -486,6 +631,8 @@ def run_coordination_pipeline(
         "suggested_schedule": [],
         "planned_actions_raw": [],
         "planned_reminders_raw": [],
+        "llm_reply": "",
+        "llm_voice_summary": "",
         "proposed_approvals": [],
         "trace": [],
         "assistant_reply": "",
@@ -538,6 +685,10 @@ def run_coordination_pipeline(
 
     db.commit()
 
+    valid_emails = [
+        em for em in final_state.get("gmail_highlights", []) if "error" not in em
+    ][:8]
+
     return {
         "run_id": run_record.id,
         "assistant_reply": final_state.get("assistant_reply", ""),
@@ -548,4 +699,5 @@ def run_coordination_pipeline(
         "pending_approvals": saved_approvals,
         "trace": final_state.get("trace", []),
         "google_connected": final_state.get("google_connected", False),
+        "gmail_highlights": valid_emails,
     }

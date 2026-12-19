@@ -285,15 +285,15 @@ def _fetch_gmail_rest(token: str) -> list[dict[str, Any]]:
                 "https://gmail.googleapis.com/gmail/v1/users/me/messages",
                 headers={"Authorization": f"Bearer {token}"},
                 params={
-                    "maxResults": 5,
-                    "q": "meeting OR flight OR trip OR travel OR hotel OR train OR ticket OR booking OR deadline OR schedule OR reminder OR appointment",
+                    "maxResults": 10,
+                    "labelIds": "INBOX",
                 },
             )
             resp.raise_for_status()
             msg_refs = resp.json().get("messages", [])
         if not msg_refs:
             return []
-        with ThreadPoolExecutor(max_workers=min(5, len(msg_refs))) as pool:
+        with ThreadPoolExecutor(max_workers=min(6, len(msg_refs))) as pool:
             details = list(pool.map(lambda m: _fetch_single_gmail_meta(token, m["id"]), msg_refs))
         return [d for d in details if d is not None]
     except Exception as exc:

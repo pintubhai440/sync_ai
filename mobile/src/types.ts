@@ -34,6 +34,19 @@ export interface PendingApprovalItem {
   created_at: string;
 }
 
+export interface ChatHistoryTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+export interface GmailHighlight {
+  id: string;
+  subject: string;
+  from: string;
+  date: string;
+  snippet: string;
+}
+
 export interface CoordinateResponse {
   run_id: number;
   assistant_reply: string;
@@ -44,6 +57,7 @@ export interface CoordinateResponse {
   pending_approvals: PendingApprovalItem[];
   trace: AgentTraceStep[];
   google_connected: boolean;
+  gmail_highlights?: GmailHighlight[];
 }
 
 export interface ScheduleEventItem {
@@ -91,6 +105,7 @@ export interface DashboardResponse {
     connected: boolean;
     connected_email: string | null;
   };
+  gmail_highlights?: GmailHighlight[];
   events: ScheduleEventItem[];
   tasks: TaskRecord[];
   reminders: ReminderRecord[];

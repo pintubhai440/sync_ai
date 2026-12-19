@@ -8,8 +8,10 @@ class AgentState(TypedDict):
     input_mode: str
     timezone_name: str
     current_time_iso: str
+    chat_history: list[dict[str, str]]
 
     # Coordinator routing plan
+    intent_type: str
     coordinator_plan: str
     delegate_agents: list[str]
 
@@ -25,6 +27,8 @@ class AgentState(TypedDict):
     suggested_schedule: list[dict[str, Any]]
     planned_actions_raw: list[dict[str, Any]]
     planned_reminders_raw: list[dict[str, Any]]
+    llm_reply: str
+    llm_voice_summary: str
 
     # Proposed mutations awaiting human approval (parallel-safe reducers)
     proposed_approvals: Annotated[list[dict[str, Any]], operator.add]

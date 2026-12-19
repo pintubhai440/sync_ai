@@ -11,11 +11,17 @@ class SessionUpsertRequest(BaseModel):
     expo_push_token: str | None = Field(default=None, max_length=255)
 
 
+class ChatHistoryTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str = Field(min_length=1, max_length=2000)
+
+
 class CoordinateRequest(BaseModel):
     user_id: str = Field(min_length=1, max_length=64)
     instruction: str = Field(min_length=1, max_length=4000)
     input_mode: Literal["text", "voice"] = "text"
     timezone_name: str = Field(default="Asia/Kolkata", max_length=64)
+    chat_history: list[ChatHistoryTurn] = Field(default_factory=list)
 
 
 class ApprovalDecisionRequest(BaseModel):

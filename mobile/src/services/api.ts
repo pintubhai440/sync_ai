@@ -1,7 +1,9 @@
+import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type {
   AssistantAnalyzeResponse,
   AssistantCommitAction,
+  ChatHistoryTurn,
   CoordinateResponse,
   DashboardResponse,
   ModifiedEventInput,
@@ -107,7 +109,8 @@ export async function registerPushToken(token: string | null, displayName?: stri
 
 export async function runCoordinator(
   instruction: string,
-  inputMode: 'text' | 'voice' = 'text'
+  inputMode: 'text' | 'voice' = 'text',
+  chatHistory: ChatHistoryTurn[] = []
 ): Promise<CoordinateResponse> {
   const userId = await getUserId();
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
@@ -118,37 +121,67 @@ export async function runCoordinator(
       instruction,
       input_mode: inputMode,
       timezone_name: timezone,
+      chat_history: chatHistory.slice(-8),
     }),
   });
 }
 
-export async function uploadVoiceAndCoordinate(audioUri: string): Promise<{
+function inferAudioFileMeta(audioUri: string): { name: string; type: string } {
+  const lower = audioUri.toLowerCase();
+  if (lower.endsWith('.webm')) return { name: 'voice-command.webm', type: 'audio/webm' };
+  if (lower.endsWith('.wav')) return { name: 'voice-command.wav', type: 'audio/wav' };
+  if (lower.endsWith('.3gp')) return { name: 'voice-command.3gp', type: 'audio/3gpp' };
+  if (lower.endsWith('.caf')) return { name: 'voice-command.caf', type: 'audio/x-caf' };
+  return { name: 'voice-command.m4a', type: 'audio/mp4' };
+}
+
+export async function uploadVoiceAndCoordinate(
+  audioUri: string,
+  chatHistory: ChatHistoryTurn[] = []
+): Promise<{
   transcript: string;
   coordination: CoordinateResponse | null;
 }> {
   const baseUrl = await getBackendUrl();
   const userId = await getUserId();
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+  const { name, type } = inferAudioFileMeta(audioUri);
 
   const formData = new FormData();
-  formData.append('audio', {
-    uri: audioUri,
-    name: 'voice-command.m4a',
-    type: 'audio/mp4',
-  } as unknown as Blob);
+  if (Platform.OS === 'web' && (audioUri.startsWith('blob:') || audioUri.startsWith('http'))) {
+    const audioResp = await fetch(audioUri);
+    const blob = await audioResp.blob();
+    formData.append('audio', blob, name);
+  } else {
+    formData.append('audio', {
+      uri: audioUri,
+      name,
+      type,
+    } as unknown as Blob);
+  }
   formData.append('user_id', userId);
   formData.append('timezone_name', timezone);
   formData.append('auto_coordinate', 'true');
+  formData.append('chat_history_json', JSON.stringify(chatHistory.slice(-8)));
 
   const res = await fetch(`${baseUrl}/api/voice/transcribe`, {
     method: 'POST',
     body: formData,
   });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.detail || `Voice transcription failed (${res.status})`);
+  const rawText = await res.text();
+  let data: Record<string, unknown> = {};
+  try {
+    data = rawText ? JSON.parse(rawText) : {};
+  } catch {
+    data = { detail: rawText || `Voice transcription failed (${res.status})` };
   }
-  return data;
+  if (!res.ok) {
+    throw new Error(String(data.detail || `Voice transcription failed (${res.status})`));
+  }
+  return data as {
+    transcript: string;
+    coordination: CoordinateResponse | null;
+  };
 }
 
 export async function decideApproval(

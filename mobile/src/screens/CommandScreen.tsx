@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -11,10 +11,11 @@ import {
   View,
 } from 'react-native';
 import {
-  AudioModule,
   RecordingPresets,
+  requestRecordingPermissionsAsync,
   setAudioModeAsync,
   useAudioRecorder,
+  useAudioRecorderState,
 } from 'expo-audio';
 import * as Speech from 'expo-speech';
 import {
@@ -22,9 +23,12 @@ import {
   ArrowUp,
   Check,
   ChevronRight,
+  Mail,
   Mic,
+  RotateCcw,
   Sparkles,
   Square,
+  Volume2,
   X,
 } from 'lucide-react-native';
 import { AgentPipelineCard } from '../components/AgentPipelineCard';
@@ -36,7 +40,9 @@ import {
 import { scheduleLocalReminderNotification } from '../services/notifications';
 import { colors, radius, spacing } from '../theme/tokens';
 import type {
+  ChatHistoryTurn,
   CoordinateResponse,
+  GmailHighlight,
   PendingApprovalItem,
   ScheduleEventItem,
   TaskRecord,
@@ -47,16 +53,29 @@ interface Props {
   events: ScheduleEventItem[];
   tasks: TaskRecord[];
   approvals: PendingApprovalItem[];
+  googleConnected: boolean;
+  gmailHighlights: GmailHighlight[];
+  voiceEnabled: boolean;
   refreshing: boolean;
   onRefreshDashboard: () => Promise<void>;
   onOpenCalendar: () => void;
   onOpenApprovals: () => void;
+  onOpenSettings: () => void;
+}
+
+interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  inputMode?: 'text' | 'voice';
+  response?: CoordinateResponse;
 }
 
 const QUICK_PROMPTS = [
+  'Aaj ka scheduled meeting report do',
+  'Summarize my recent Gmail emails',
   'Check schedule & conflicts today',
   'Schedule demo prep tomorrow 11 AM & remind 15m before',
-  'Prioritize my tasks and trip/email deadlines',
 ];
 
 function getGreeting(): string {
@@ -84,21 +103,28 @@ export function CommandScreen({
   events,
   tasks,
   approvals,
+  googleConnected,
+  gmailHighlights,
+  voiceEnabled,
   refreshing,
   onRefreshDashboard,
   onOpenCalendar,
   onOpenApprovals,
+  onOpenSettings,
 }: Props) {
+  const scrollRef = useRef<ScrollView>(null);
   const [instruction, setInstruction] = useState('');
   const [loading, setLoading] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const [voiceEnabled] = useState(true);
+  const recorderState = useAudioRecorderState(audioRecorder, 250);
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [lastTranscript, setLastTranscript] = useState<string | null>(null);
-  const [result, setResult] = useState<CoordinateResponse | null>(null);
   const [decidingId, setDecidingId] = useState<number | null>(null);
-  const [showTrace, setShowTrace] = useState(false);
+  const [bulkApprovingMsgId, setBulkApprovingMsgId] = useState<string | null>(null);
+  const [openTraces, setOpenTraces] = useState<Record<string, boolean>>({});
+  const [openEmails, setOpenEmails] = useState<Record<string, boolean>>({});
   const [insightOpen, setInsightOpen] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
 
@@ -129,22 +155,44 @@ export function CommandScreen({
     };
   }, [events, tasks]);
 
-  const speakSummary = (text: string) => {
-    if (!voiceEnabled || !text) return;
+  const speakSummary = (text: string, force = false) => {
+    if ((!voiceEnabled && !force) || !text) return;
     Speech.stop();
-    Speech.speak(text, { language: 'en-US', rate: 1.0 });
+    Speech.speak(text, { language: 'en-IN', rate: 1.0 });
   };
+
+  const buildHistoryPayload = (currentMessages: ChatMessage[]): ChatHistoryTurn[] =>
+    currentMessages.slice(-8).map((m) => ({
+      role: m.role,
+      text: m.text.slice(0, 1500),
+    }));
 
   const handleRunText = async (customText?: string) => {
     const query = (customText ?? instruction).trim();
     if (!query || loading) return;
+
+    const userMsg: ChatMessage = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      text: query,
+      inputMode: 'text',
+    };
+    const priorHistory = buildHistoryPayload(messages);
+
     setErrorMsg(null);
+    setMessages((prev) => [...prev, userMsg]);
+    if (!customText) setInstruction('');
     setLoading(true);
-    setLastTranscript(null);
+
     try {
-      const response = await runCoordinator(query, 'text');
-      setResult(response);
-      if (!customText) setInstruction('');
+      const response = await runCoordinator(query, 'text', priorHistory);
+      const botMsg: ChatMessage = {
+        id: `a-${Date.now()}`,
+        role: 'assistant',
+        text: response.assistant_reply,
+        response,
+      };
+      setMessages((prev) => [...prev, botMsg]);
       speakSummary(response.voice_summary);
       void onRefreshDashboard();
     } catch (err) {
@@ -155,13 +203,17 @@ export function CommandScreen({
   };
 
   const startVoiceRecording = async () => {
+    if (loading || isRecording) return;
     try {
       setErrorMsg(null);
-      const perm = await AudioModule.requestRecordingPermissionsAsync();
+      Speech.stop();
+
+      const perm = await requestRecordingPermissionsAsync();
       if (!perm.granted) {
-        setErrorMsg('Microphone permission is required for voice commands.');
+        setErrorMsg('Microphone permission is required. Please enable mic access in device settings.');
         return;
       }
+
       await setAudioModeAsync({
         allowsRecording: true,
         playsInSilentMode: true,
@@ -170,32 +222,82 @@ export function CommandScreen({
       audioRecorder.record();
       setIsRecording(true);
     } catch (err) {
+      setIsRecording(false);
       setErrorMsg(err instanceof Error ? err.message : 'Could not start microphone.');
     }
   };
 
   const stopVoiceRecording = async () => {
     if (!isRecording) return;
-    setLoading(true);
     setIsRecording(false);
+    setLoading(true);
+    setErrorMsg(null);
+
     try {
       await audioRecorder.stop();
-      const uri = audioRecorder.uri;
-      await setAudioModeAsync({ allowsRecording: false });
+      const status = audioRecorder.getStatus?.();
+      const uri = audioRecorder.uri || status?.url;
 
-      if (!uri) throw new Error('Audio recording failed to save.');
-      const res = await uploadVoiceAndCoordinate(uri);
-      setLastTranscript(res.transcript);
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      });
+
+      if (!uri) {
+        throw new Error('No audio recorded. Please hold/speak for at least 1 second and tap stop.');
+      }
+
+      const priorHistory = buildHistoryPayload(messages);
+      const res = await uploadVoiceAndCoordinate(uri, priorHistory);
+
+      const userMsg: ChatMessage = {
+        id: `uv-${Date.now()}`,
+        role: 'user',
+        text: res.transcript,
+        inputMode: 'voice',
+      };
+
+      const nextMsgs: ChatMessage[] = [userMsg];
       if (res.coordination) {
-        setResult(res.coordination);
+        nextMsgs.push({
+          id: `av-${Date.now() + 1}`,
+          role: 'assistant',
+          text: res.coordination.assistant_reply,
+          response: res.coordination,
+        });
         speakSummary(res.coordination.voice_summary);
       }
+
+      setMessages((prev) => [...prev, ...nextMsgs]);
       void onRefreshDashboard();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Voice processing failed.');
     } finally {
       setLoading(false);
     }
+  };
+
+  const updateApprovalInMessages = (
+    approvalId: number,
+    status: string,
+    executionResult: string
+  ) => {
+    setMessages((prev) =>
+      prev.map((msg) => {
+        if (!msg.response) return msg;
+        return {
+          ...msg,
+          response: {
+            ...msg.response,
+            pending_approvals: msg.response.pending_approvals.map((item) =>
+              item.id === approvalId
+                ? { ...item, status, execution_result: executionResult }
+                : item
+            ),
+          },
+        };
+      })
+    );
   };
 
   const handleApproval = async (approvalId: number, decision: 'approve' | 'reject') => {
@@ -206,21 +308,7 @@ export function CommandScreen({
       if (decision === 'approve' && res.reminder) {
         await scheduleLocalReminderNotification(res.reminder.title, res.reminder.remind_at);
       }
-      setResult((prev) => {
-        if (!prev) return prev;
-        return {
-          ...prev,
-          pending_approvals: prev.pending_approvals.map((item) =>
-            item.id === approvalId
-              ? {
-                  ...item,
-                  status: res.status,
-                  execution_result: res.message || '',
-                }
-              : item
-          ),
-        };
-      });
+      updateApprovalInMessages(approvalId, res.status, res.message || '');
       await onRefreshDashboard();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not update approval.');
@@ -229,28 +317,71 @@ export function CommandScreen({
     }
   };
 
-  const topInsightApproval = pendingApprovals[0] || result?.pending_approvals.find((a) => a.status === 'pending');
-  const topConflict = events.find((e) => e.has_conflict) || result?.conflicts_detected[0];
+  const handleApproveAllForMessage = async (msgId: string, items: PendingApprovalItem[]) => {
+    const pendingList = items.filter((a) => a.status === 'pending');
+    if (pendingList.length === 0) return;
+    setBulkApprovingMsgId(msgId);
+    setErrorMsg(null);
+    try {
+      for (const item of pendingList) {
+        const res = await decideApproval(item.id, 'approve');
+        if (res.reminder) {
+          await scheduleLocalReminderNotification(res.reminder.title, res.reminder.remind_at);
+        }
+        updateApprovalInMessages(item.id, res.status, res.message || 'Saved');
+      }
+      await onRefreshDashboard();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not approve all items.');
+    } finally {
+      setBulkApprovingMsgId(null);
+    }
+  };
+
+  const lastBotMsg = [...messages].reverse().find((m) => m.role === 'assistant');
+  const topInsightApproval =
+    pendingApprovals[0] ||
+    lastBotMsg?.response?.pending_approvals.find((a) => a.status === 'pending');
+  const topConflict =
+    events.find((e) => e.has_conflict) || lastBotMsg?.response?.conflicts_detected[0];
   const insightCount = pendingApprovals.length;
+  const recordingActive = isRecording || recorderState.isRecording;
+  const recordingSecs = Math.max(0, Math.floor((recorderState.durationMillis || 0) / 1000));
 
   return (
     <View style={styles.root}>
       <ScrollView
+        ref={scrollRef}
         style={styles.container}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefreshDashboard} />}
       >
-        {/* Greeting */}
-        <Text style={styles.greeting}>
-          {getGreeting()}, {userName}
-        </Text>
+        {/* Greeting + Optional New Chat */}
+        <View style={styles.greetingRow}>
+          <Text style={styles.greeting}>
+            {getGreeting()}, {userName}
+          </Text>
+          {messages.length > 0 && (
+            <TouchableOpacity
+              style={styles.clearBtn}
+              onPress={() => {
+                Speech.stop();
+                setMessages([]);
+                setErrorMsg(null);
+              }}
+            >
+              <RotateCcw size={13} color={colors.onSurfaceMuted} />
+              <Text style={styles.clearBtnText}>New Chat</Text>
+            </TouchableOpacity>
+          )}
+        </View>
 
-        {/* Full-width Stitch Input Bar with embedded Send / Mic */}
+        {/* Chatbot Input Bar with embedded Send / Mic */}
         <View style={[styles.promptBar, inputFocused && styles.promptBarFocused]}>
           <TextInput
             style={styles.promptInput}
-            placeholder="Anything in mind?"
+            placeholder="Ask about meetings, Gmail, or add tasks..."
             placeholderTextColor={colors.onSurfaceMuted}
             value={instruction}
             onChangeText={setInstruction}
@@ -258,6 +389,7 @@ export function CommandScreen({
             onBlur={() => setInputFocused(false)}
             onSubmitEditing={() => handleRunText()}
             returnKeyType="send"
+            multiline={false}
           />
 
           <View style={styles.promptControls}>
@@ -265,8 +397,8 @@ export function CommandScreen({
               <TouchableOpacity
                 style={styles.sendIconBtn}
                 onPress={() => handleRunText()}
-                disabled={loading}
-                accessibilityLabel="Run AI coordinator"
+                disabled={loading || recordingActive}
+                accessibilityLabel="Send message to Sync AI"
               >
                 {loading ? (
                   <ActivityIndicator size="small" color={colors.onPrimary} />
@@ -277,14 +409,14 @@ export function CommandScreen({
             )}
 
             <TouchableOpacity
-              style={[styles.micIconBtn, isRecording && styles.micIconBtnActive]}
-              onPress={isRecording ? stopVoiceRecording : startVoiceRecording}
+              style={[styles.micIconBtn, recordingActive && styles.micIconBtnActive]}
+              onPress={recordingActive ? stopVoiceRecording : startVoiceRecording}
               disabled={loading}
-              accessibilityLabel={isRecording ? 'Stop voice recording' : 'Voice input'}
+              accessibilityLabel={recordingActive ? 'Stop voice recording' : 'Voice input'}
             >
               {loading && !instruction.trim() ? (
                 <ActivityIndicator size="small" color={colors.primary} />
-              ) : isRecording ? (
+              ) : recordingActive ? (
                 <Square size={15} color={colors.onPrimary} />
               ) : (
                 <Mic size={17} color={colors.primary} />
@@ -293,7 +425,17 @@ export function CommandScreen({
           </View>
         </View>
 
-        {/* Compact Quick Suggestions */}
+        {/* Live Recording Status Banner */}
+        {recordingActive && (
+          <TouchableOpacity style={styles.recordingBanner} onPress={stopVoiceRecording}>
+            <View style={styles.recordingDot} />
+            <Text style={styles.recordingText}>
+              Listening ({recordingSecs}s)... Tap here or ■ to send voice
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {/* Quick Prompts */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -304,7 +446,7 @@ export function CommandScreen({
               key={idx}
               style={styles.quickChip}
               onPress={() => handleRunText(q)}
-              disabled={loading}
+              disabled={loading || recordingActive}
             >
               <Text style={styles.quickChipText} numberOfLines={1}>
                 {q}
@@ -313,7 +455,7 @@ export function CommandScreen({
           ))}
         </ScrollView>
 
-        {/* 3-Column Horizontal Stat Strip (Verbatim Stitch Design) */}
+        {/* 3-Column Stat Strip */}
         <View style={styles.statStrip}>
           <View style={[styles.statCol, styles.statPrimary, styles.statDivider]}>
             <Text style={[styles.statNumber, { color: colors.onPrimaryContainer }]}>
@@ -339,115 +481,226 @@ export function CommandScreen({
           </View>
         </View>
 
+        {/* Gmail Status Strip */}
+        <TouchableOpacity style={styles.gmailStrip} onPress={onOpenSettings} activeOpacity={0.75}>
+          <Mail size={14} color={googleConnected ? colors.primary : colors.onSurfaceMuted} />
+          <Text style={styles.gmailStripText} numberOfLines={1}>
+            {googleConnected
+              ? `Gmail & Calendar connected · ${gmailHighlights.length} recent inbox email(s) synced for chat`
+              : 'Connect Gmail & Google Calendar in Settings for email-aware chat'}
+          </Text>
+          <ChevronRight size={14} color={colors.onSurfaceMuted} />
+        </TouchableOpacity>
+
         {errorMsg && (
           <View style={styles.errorBox}>
             <Text style={styles.errorText}>{errorMsg}</Text>
           </View>
         )}
 
-        {lastTranscript && (
-          <View style={styles.transcriptBox}>
-            <Text style={styles.transcriptLabel}>VOICE TRANSCRIPT</Text>
-            <Text style={styles.transcriptValue}>“{lastTranscript}”</Text>
-          </View>
-        )}
-
-        {/* Active Coordinator Output Card */}
-        {result && (
-          <View style={styles.resultBlock}>
-            <View style={styles.replyCard}>
-              <View style={styles.replyHeader}>
-                <View style={styles.replyTitleRow}>
-                  <Sparkles size={15} color={colors.primary} />
-                  <Text style={styles.replyTitle}>Coordinator Summary</Text>
-                </View>
-                <TouchableOpacity onPress={() => setShowTrace((v) => !v)}>
-                  <Text style={styles.traceToggle}>
-                    {showTrace ? 'Hide Trace' : 'View Trace'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-              <Text style={styles.replyText}>{result.assistant_reply}</Text>
-            </View>
-
-            {result.conflicts_detected.length > 0 && (
-              <View style={styles.conflictBox}>
-                <View style={styles.conflictTop}>
-                  <AlertTriangle size={15} color={colors.warning} />
-                  <Text style={styles.conflictHeading}>
-                    {result.conflicts_detected.length} Conflict(s) Found
-                  </Text>
-                </View>
-                {result.conflicts_detected.map((c, idx) => (
-                  <View key={idx} style={styles.conflictItem}>
-                    <Text style={styles.conflictName}>
-                      {c.title} · {c.severity.toUpperCase()}
-                    </Text>
-                    <Text style={styles.conflictReason}>{c.reason}</Text>
-                    <Text style={styles.conflictFix}>Suggested fix: {c.resolution}</Text>
-                  </View>
-                ))}
-              </View>
-            )}
-
-            {result.pending_approvals.length > 0 && (
-              <View style={styles.approvalSection}>
-                <Text style={styles.sectionSubLabel}>
-                  PROPOSED ACTIONS ({result.pending_approvals.length})
-                </Text>
-                {result.pending_approvals.map((app) => {
-                  const isPending = app.status === 'pending';
-                  const isBusy = decidingId === app.id;
-                  return (
-                    <View key={app.id} style={styles.approvalCard}>
-                      <Text style={styles.approvalMeta}>
-                        {app.agent_name} · {app.priority.toUpperCase()}
-                      </Text>
-                      <Text style={styles.approvalSummary}>{app.summary}</Text>
-                      {!!app.conflict_warning && (
-                        <Text style={styles.approvalWarn}>{app.conflict_warning}</Text>
-                      )}
-                      {isPending ? (
-                        <View style={styles.approvalBtns}>
-                          <TouchableOpacity
-                            style={styles.rejectBtn}
-                            onPress={() => handleApproval(app.id, 'reject')}
-                            disabled={isBusy}
-                          >
-                            <X size={15} color={colors.onSurfaceMuted} />
-                            <Text style={styles.rejectText}>Reject</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={styles.approveBtn}
-                            onPress={() => handleApproval(app.id, 'approve')}
-                            disabled={isBusy}
-                          >
-                            {isBusy ? (
-                              <ActivityIndicator size="small" color={colors.onPrimary} />
-                            ) : (
-                              <>
-                                <Check size={15} color={colors.onPrimary} />
-                                <Text style={styles.approveText}>Approve &amp; Execute</Text>
-                              </>
-                            )}
-                          </TouchableOpacity>
+        {/* Multi-Turn Conversational Chatbot Thread */}
+        {messages.length > 0 && (
+          <View style={styles.chatThread}>
+            {messages.map((msg) => {
+              if (msg.role === 'user') {
+                return (
+                  <View key={msg.id} style={styles.userBubbleWrap}>
+                    <View style={styles.userBubble}>
+                      {msg.inputMode === 'voice' && (
+                        <View style={styles.voiceBadge}>
+                          <Mic size={11} color={colors.onPrimary} />
+                          <Text style={styles.voiceBadgeText}>Voice</Text>
                         </View>
-                      ) : (
-                        <Text style={styles.resolvedText}>
-                          {app.status.toUpperCase()} — {app.execution_result || 'Saved'}
-                        </Text>
                       )}
+                      <Text style={styles.userBubbleText}>{msg.text}</Text>
                     </View>
-                  );
-                })}
+                  </View>
+                );
+              }
+
+              const resp = msg.response;
+              const traceOpen = Boolean(openTraces[msg.id]);
+              const emailsOpen = Boolean(openEmails[msg.id]);
+              const msgPendingCount =
+                resp?.pending_approvals.filter((a) => a.status === 'pending').length || 0;
+              const msgEmails = resp?.gmail_highlights || [];
+
+              return (
+                <View key={msg.id} style={styles.botBlock}>
+                  <View style={styles.replyCard}>
+                    <View style={styles.replyHeader}>
+                      <View style={styles.replyTitleRow}>
+                        <Sparkles size={15} color={colors.primary} />
+                        <Text style={styles.replyTitle}>Sync AI</Text>
+                      </View>
+                      <View style={styles.replyActions}>
+                        {!!resp?.voice_summary && (
+                          <TouchableOpacity
+                            style={styles.speakBtn}
+                            onPress={() => speakSummary(resp.voice_summary, true)}
+                            accessibilityLabel="Speak answer"
+                          >
+                            <Volume2 size={14} color={colors.primary} />
+                          </TouchableOpacity>
+                        )}
+                        {resp && resp.trace.length > 0 && (
+                          <TouchableOpacity
+                            onPress={() =>
+                              setOpenTraces((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
+                            }
+                          >
+                            <Text style={styles.traceToggle}>
+                              {traceOpen ? 'Hide Trace' : 'View Trace'}
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    </View>
+
+                    <Text style={styles.replyText}>{msg.text}</Text>
+
+                    {msgEmails.length > 0 && (
+                      <TouchableOpacity
+                        style={styles.emailToggleRow}
+                        onPress={() =>
+                          setOpenEmails((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
+                        }
+                      >
+                        <Mail size={13} color={colors.info} />
+                        <Text style={styles.emailToggleText}>
+                          {emailsOpen
+                            ? 'Hide Gmail Inbox Snippets'
+                            : `Gmail Context (${msgEmails.length} email${msgEmails.length > 1 ? 's' : ''})`}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+
+                    {emailsOpen && msgEmails.length > 0 && (
+                      <View style={styles.emailList}>
+                        {msgEmails.slice(0, 5).map((em) => (
+                          <View key={em.id} style={styles.emailItem}>
+                            <Text style={styles.emailSubject} numberOfLines={1}>
+                              {em.subject}
+                            </Text>
+                            <Text style={styles.emailFrom} numberOfLines={1}>
+                              {em.from}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    )}
+                  </View>
+
+                  {resp && resp.conflicts_detected.length > 0 && (
+                    <View style={styles.conflictBox}>
+                      <View style={styles.conflictTop}>
+                        <AlertTriangle size={15} color={colors.warning} />
+                        <Text style={styles.conflictHeading}>
+                          {resp.conflicts_detected.length} Conflict(s) Found
+                        </Text>
+                      </View>
+                      {resp.conflicts_detected.map((c, idx) => (
+                        <View key={idx} style={styles.conflictItem}>
+                          <Text style={styles.conflictName}>
+                            {c.title} · {c.severity.toUpperCase()}
+                          </Text>
+                          <Text style={styles.conflictReason}>{c.reason}</Text>
+                          {!!c.resolution && (
+                            <Text style={styles.conflictFix}>Suggested fix: {c.resolution}</Text>
+                          )}
+                        </View>
+                      ))}
+                    </View>
+                  )}
+
+                  {resp && resp.pending_approvals.length > 0 && (
+                    <View style={styles.approvalSection}>
+                      <View style={styles.approvalHeaderRow}>
+                        <Text style={styles.sectionSubLabel}>
+                          PROPOSED ACTIONS ({resp.pending_approvals.length})
+                        </Text>
+                        {msgPendingCount > 1 && (
+                          <TouchableOpacity
+                            style={styles.approveAllBtn}
+                            onPress={() =>
+                              handleApproveAllForMessage(msg.id, resp.pending_approvals)
+                            }
+                            disabled={bulkApprovingMsgId === msg.id}
+                          >
+                            <Text style={styles.approveAllText}>
+                              {bulkApprovingMsgId === msg.id
+                                ? 'Approving...'
+                                : `Approve All (${msgPendingCount})`}
+                            </Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+
+                      {resp.pending_approvals.map((app) => {
+                        const isPending = app.status === 'pending';
+                        const isBusy = decidingId === app.id || bulkApprovingMsgId === msg.id;
+                        return (
+                          <View key={app.id} style={styles.approvalCard}>
+                            <Text style={styles.approvalMeta}>
+                              {app.agent_name} · {app.priority.toUpperCase()}
+                            </Text>
+                            <Text style={styles.approvalSummary}>{app.summary}</Text>
+                            {!!app.conflict_warning && (
+                              <Text style={styles.approvalWarn}>{app.conflict_warning}</Text>
+                            )}
+                            {isPending ? (
+                              <View style={styles.approvalBtns}>
+                                <TouchableOpacity
+                                  style={styles.rejectBtn}
+                                  onPress={() => handleApproval(app.id, 'reject')}
+                                  disabled={isBusy}
+                                >
+                                  <X size={15} color={colors.onSurfaceMuted} />
+                                  <Text style={styles.rejectText}>Reject</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                  style={styles.approveBtn}
+                                  onPress={() => handleApproval(app.id, 'approve')}
+                                  disabled={isBusy}
+                                >
+                                  {isBusy ? (
+                                    <ActivityIndicator size="small" color={colors.onPrimary} />
+                                  ) : (
+                                    <>
+                                      <Check size={15} color={colors.onPrimary} />
+                                      <Text style={styles.approveText}>Approve &amp; Execute</Text>
+                                    </>
+                                  )}
+                                </TouchableOpacity>
+                              </View>
+                            ) : (
+                              <Text style={styles.resolvedText}>
+                                {app.status.toUpperCase()} — {app.execution_result || 'Saved'}
+                              </Text>
+                            )}
+                          </View>
+                        );
+                      })}
+                    </View>
+                  )}
+
+                  {resp && traceOpen && <AgentPipelineCard trace={resp.trace} />}
+                </View>
+              );
+            })}
+
+            {loading && (
+              <View style={styles.thinkingBubble}>
+                <ActivityIndicator size="small" color={colors.primary} />
+                <Text style={styles.thinkingText}>
+                  Coordinating LangGraph agents &amp; checking schedule...
+                </Text>
               </View>
             )}
-
-            {showTrace && <AgentPipelineCard trace={result.trace} />}
           </View>
         )}
 
-        {/* Today's Schedule (Hairline Divider List matching Stitch verbatim) */}
+        {/* Today's Schedule */}
         <View style={styles.scheduleSection}>
           <View style={styles.scheduleHeaderRow}>
             <Text style={styles.scheduleHeading}>Today&apos;s Schedule</Text>
@@ -473,7 +726,9 @@ export function CommandScreen({
                   ]}
                 >
                   <View style={[styles.dot, { backgroundColor: dotColorForEvent(ev) }]} />
-                  <Text style={styles.scheduleTime}>{formatClock(ev.start_time)}</Text>
+                  <Text style={styles.scheduleTime} numberOfLines={1}>
+                    {formatClock(ev.start_time)}
+                  </Text>
                   <Text style={styles.scheduleTitle} numberOfLines={1}>
                     {ev.title}
                   </Text>
@@ -484,7 +739,7 @@ export function CommandScreen({
         </View>
       </ScrollView>
 
-      {/* Floating AI Insight Pill above Bottom Nav (Verbatim Stitch Design) */}
+      {/* Floating AI Insight Pill */}
       <View style={styles.floatingWrap} pointerEvents="box-none">
         <TouchableOpacity
           style={styles.insightPill}
@@ -579,7 +834,7 @@ export function CommandScreen({
             ) : (
               <>
                 <Text style={styles.sheetBody}>
-                  Your schedule is clear right now with zero pending conflicts. Ask Sync AI above to plan a meeting, check deadlines, or organize your week.
+                  Your schedule is clear right now with zero pending conflicts. Ask Sync AI above for a schedule report, Gmail summary, or to add meetings.
                 </Text>
                 <TouchableOpacity
                   style={styles.sheetPrimaryBtn}
@@ -607,8 +862,14 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: spacing.page,
     paddingTop: 4,
-    paddingBottom: 88,
-    gap: 18,
+    paddingBottom: 96,
+    gap: 14,
+  },
+  greetingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
   greeting: {
     fontSize: 22,
@@ -616,6 +877,23 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
     fontWeight: '500',
     color: colors.onSurface,
+    flex: 1,
+  },
+  clearBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radius.xs,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceSubtle,
+  },
+  clearBtnText: {
+    fontSize: 11,
+    fontWeight: '500',
+    color: colors.onSurfaceMuted,
   },
   promptBar: {
     flexDirection: 'row',
@@ -624,7 +902,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.xs,
-    paddingLeft: 16,
+    paddingLeft: 14,
     paddingRight: 8,
     minHeight: 50,
     gap: 8,
@@ -663,6 +941,29 @@ const styles = StyleSheet.create({
   micIconBtnActive: {
     backgroundColor: colors.error,
   },
+  recordingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.errorContainer,
+    borderWidth: 1,
+    borderColor: colors.errorBorder,
+    borderRadius: radius.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  recordingDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: colors.error,
+  },
+  recordingText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.error,
+    flex: 1,
+  },
   quickRow: {
     gap: 8,
   },
@@ -673,7 +974,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.xs,
     paddingHorizontal: 12,
     paddingVertical: 7,
-    maxWidth: 230,
+    maxWidth: 250,
   },
   quickChipText: {
     fontSize: 12,
@@ -691,7 +992,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 14,
+    paddingVertical: 12,
     paddingHorizontal: 6,
     gap: 2,
   },
@@ -711,6 +1012,22 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '500',
   },
+  gmailStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  gmailStripText: {
+    flex: 1,
+    fontSize: 12,
+    color: colors.onSurfaceMuted,
+  },
   errorBox: {
     backgroundColor: colors.errorContainer,
     borderWidth: 1,
@@ -722,26 +1039,39 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: colors.error,
   },
-  transcriptBox: {
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    padding: 12,
-    gap: 2,
-  },
-  transcriptLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.onSurfaceMuted,
-  },
-  transcriptValue: {
-    fontSize: 13,
-    color: colors.onSurface,
-    fontStyle: 'italic',
-  },
-  resultBlock: {
+  chatThread: {
     gap: 12,
+  },
+  userBubbleWrap: {
+    alignItems: 'flex-end',
+  },
+  userBubble: {
+    maxWidth: '88%',
+    backgroundColor: colors.primary,
+    borderRadius: radius.md,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  voiceBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    opacity: 0.9,
+  },
+  voiceBadgeText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: colors.onPrimary,
+    textTransform: 'uppercase',
+  },
+  userBubbleText: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.onPrimary,
+  },
+  botBlock: {
+    gap: 10,
   },
   replyCard: {
     backgroundColor: colors.surface,
@@ -766,6 +1096,19 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.onPrimaryContainer,
   },
+  replyActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  speakBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: radius.xs,
+    backgroundColor: colors.primaryContainer,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   traceToggle: {
     fontSize: 12,
     fontWeight: '500',
@@ -773,8 +1116,53 @@ const styles = StyleSheet.create({
   },
   replyText: {
     fontSize: 14,
-    lineHeight: 20,
+    lineHeight: 21,
     color: colors.onSurface,
+  },
+  emailToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingTop: 4,
+  },
+  emailToggleText: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: colors.info,
+  },
+  emailList: {
+    backgroundColor: colors.infoContainer,
+    borderWidth: 1,
+    borderColor: colors.infoBorder,
+    borderRadius: radius.sm,
+    padding: 10,
+    gap: 6,
+  },
+  emailItem: {
+    gap: 1,
+  },
+  emailSubject: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.onInfoContainer,
+  },
+  emailFrom: {
+    fontSize: 11,
+    color: colors.onSurfaceMuted,
+  },
+  thinkingBubble: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: colors.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    padding: 14,
+  },
+  thinkingText: {
+    fontSize: 13,
+    color: colors.onSurfaceMuted,
   },
   conflictBox: {
     backgroundColor: colors.warningContainer,
@@ -817,11 +1205,29 @@ const styles = StyleSheet.create({
   approvalSection: {
     gap: 8,
   },
+  approvalHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   sectionSubLabel: {
     fontSize: 11,
     fontWeight: '600',
     letterSpacing: 0.4,
     color: colors.onSurfaceMuted,
+  },
+  approveAllBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: radius.xs,
+    backgroundColor: colors.primaryContainer,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+  },
+  approveAllText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.onPrimaryContainer,
   },
   approvalCard: {
     backgroundColor: colors.surface,
@@ -914,7 +1320,7 @@ const styles = StyleSheet.create({
   scheduleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 12,
     paddingVertical: 14,
   },
   scheduleRowBorder: {
@@ -927,7 +1333,7 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   scheduleTime: {
-    width: 68,
+    width: 80,
     fontSize: 12,
     fontWeight: '500',
     color: colors.onSurfaceMuted,
