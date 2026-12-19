@@ -60,6 +60,8 @@ export function TasksScreen({ tasks, reminders, refreshing, onRefresh }: Props) 
   };
 
   const activeCount = tasks.filter((t) => t.status !== 'completed').length;
+  const completedCount = tasks.length - activeCount;
+  const completionPct = tasks.length > 0 ? Math.round((completedCount / tasks.length) * 100) : 0;
 
   return (
     <View style={styles.container}>
@@ -78,6 +80,18 @@ export function TasksScreen({ tasks, reminders, refreshing, onRefresh }: Props) 
             <Plus size={16} color={colors.onPrimary} />
             <Text style={styles.addBtnText}>New Task</Text>
           </TouchableOpacity>
+        </View>
+
+        <View style={styles.progressCard}>
+          <View style={styles.progressTop}>
+            <Text style={styles.progressLabel}>Completion progress</Text>
+            <Text style={styles.progressPct}>
+              {completedCount}/{tasks.length} done ({completionPct}%)
+            </Text>
+          </View>
+          <View style={styles.progressTrack}>
+            <View style={[styles.progressFill, { width: `${completionPct}%` }]} />
+          </View>
         </View>
 
         <View style={styles.segmentWrap}>
@@ -142,15 +156,18 @@ export function TasksScreen({ tasks, reminders, refreshing, onRefresh }: Props) 
                       <Text style={[styles.taskTitle, done && styles.taskTitleDone]}>
                         {task.title}
                       </Text>
-                      <Text style={styles.taskMeta}>
-                        <Text style={{ color: pColor, fontWeight: '600' }}>
-                          {task.priority} priority
+                      <View style={styles.taskMetaRow}>
+                        <View style={[styles.priorityDot, { backgroundColor: pColor }]} />
+                        <Text style={styles.taskMeta}>
+                          <Text style={{ color: pColor, fontWeight: '600' }}>
+                            {task.priority} priority
+                          </Text>
+                          {' · '}
+                          {task.status.replace('_', ' ')}
+                          {' · '}
+                          {task.source_app.replace('_', ' ')}
                         </Text>
-                        {' · '}
-                        {task.status.replace('_', ' ')}
-                        {' · '}
-                        {task.source_app.replace('_', ' ')}
-                      </Text>
+                      </View>
                     </View>
                   </TouchableOpacity>
                 );
@@ -261,6 +278,42 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.onPrimary,
   },
+  progressCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    padding: 14,
+    gap: 8,
+    ...elevation.card,
+  },
+  progressTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  progressLabel: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: colors.onSurfaceSecondary,
+  },
+  progressPct: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: colors.primary,
+    fontVariant: ['tabular-nums'],
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.surfaceSubtle,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 3,
+    backgroundColor: colors.primary,
+  },
   segmentWrap: {
     flexDirection: 'row',
     backgroundColor: colors.surfaceSubtle,
@@ -343,6 +396,16 @@ const styles = StyleSheet.create({
   taskTitleDone: {
     textDecorationLine: 'line-through',
     color: colors.onSurfaceMuted,
+  },
+  taskMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  priorityDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   taskMeta: {
     fontSize: 12,

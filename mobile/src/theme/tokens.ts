@@ -1,15 +1,15 @@
 import { Platform } from 'react-native';
 
 export const colors = {
-  background: '#F8FAFC',
+  background: '#F2F4F8',
   surface: '#FFFFFF',
-  surfaceSubtle: '#F1F5F9',
-  surfaceMuted: '#E2E8F0',
+  surfaceSubtle: '#E6EAF2',
+  surfaceMuted: '#D8DEE9',
   onSurface: '#0F172A',
   onSurfaceSecondary: '#334155',
   onSurfaceMuted: '#64748B',
   border: '#E2E8F0',
-  borderSubtle: '#F1F5F9',
+  borderSubtle: '#EFF2F7',
 
   primary: '#4F46E5',
   primaryPressed: '#4338CA',
