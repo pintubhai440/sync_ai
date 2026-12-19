@@ -20,9 +20,11 @@ class AgentState(TypedDict):
     gmail_highlights: list[dict[str, Any]]
     google_connected: bool
 
-    # Conflict analysis & suggested schedule
+    # Conflict analysis, schedule, and raw action drafts
     conflicts_detected: list[dict[str, Any]]
     suggested_schedule: list[dict[str, Any]]
+    planned_actions_raw: list[dict[str, Any]]
+    planned_reminders_raw: list[dict[str, Any]]
 
     # Proposed mutations awaiting human approval (parallel-safe reducers)
     proposed_approvals: Annotated[list[dict[str, Any]], operator.add]

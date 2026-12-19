@@ -96,10 +96,12 @@ def _recompute_schedule_conflicts(events: list[ScheduleEvent], db: Session) -> N
 
 @app.get("/health")
 def health_check() -> dict[str, Any]:
+    keys = settings.resolved_gemini_api_keys()
     return {
         "status": "ok",
         "service": "task-coordination-agent",
-        "gemini_configured": bool(settings.gemini_api_key.strip()),
+        "gemini_configured": len(keys) > 0,
+        "gemini_keys_count": len(keys),
         "google_oauth_configured": is_google_oauth_configured(),
         "agent_framework": "LangGraph",
     }

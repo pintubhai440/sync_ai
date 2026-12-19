@@ -193,7 +193,7 @@ def fetch_live_google_context(db: Session, user_id: str) -> dict[str, Any]:
 
     now = datetime.now(timezone.utc)
     time_min = (now - timedelta(hours=12)).isoformat()
-    time_max = (now + timedelta(days=7)).isoformat()
+    time_max = (now + timedelta(days=30)).isoformat()
 
     calendar_events: list[dict[str, Any]] = []
     google_tasks: list[dict[str, Any]] = []
@@ -250,7 +250,11 @@ def fetch_live_google_context(db: Session, user_id: str) -> dict[str, Any]:
         msgs = (
             gmail_service.users()
             .messages()
-            .list(userId="me", maxResults=6, q="meeting OR flight OR deadline OR schedule OR reminder")
+            .list(
+                userId="me",
+                maxResults=10,
+                q="meeting OR flight OR trip OR travel OR hotel OR train OR ticket OR booking OR deadline OR schedule OR reminder OR appointment",
+            )
             .execute()
         )
         for m in msgs.get("messages", []):
