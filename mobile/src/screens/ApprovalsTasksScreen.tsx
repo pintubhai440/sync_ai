@@ -11,7 +11,7 @@ import {
 import { AlertTriangle, Check, ShieldCheck, X } from 'lucide-react-native';
 import { decideApproval } from '../services/api';
 import { scheduleLocalReminderNotification } from '../services/notifications';
-import { colors, radius, spacing } from '../theme/tokens';
+import { colors, elevation, radius, spacing } from '../theme/tokens';
 import type { PendingApprovalItem, ScheduleEventItem } from '../types';
 
 interface Props {
@@ -71,11 +71,11 @@ export function ApprovalsTasksScreen({
 
       {conflicts.length > 0 && (
         <View style={styles.sectionBlock}>
-          <Text style={styles.sectionLabel}>CONFLICT RADAR</Text>
+          <Text style={styles.sectionLabel}>Conflict Radar</Text>
           {conflicts.map((ev) => (
             <View key={ev.id} style={styles.conflictCard}>
               <View style={styles.conflictHead}>
-                <AlertTriangle size={15} color={colors.warning} />
+                <AlertTriangle size={16} color={colors.warning} />
                 <Text style={styles.conflictTitle}>{ev.title}</Text>
               </View>
               <Text style={styles.conflictReason}>{ev.conflict_reason}</Text>
@@ -85,10 +85,10 @@ export function ApprovalsTasksScreen({
       )}
 
       <View style={styles.sectionBlock}>
-        <Text style={styles.sectionLabel}>PENDING HUMAN-IN-THE-LOOP APPROVALS</Text>
+        <Text style={styles.sectionLabel}>Pending Human-in-the-Loop Approvals</Text>
         {pending.length === 0 ? (
           <View style={styles.emptyCard}>
-            <ShieldCheck size={26} color={colors.onSurfaceMuted} />
+            <ShieldCheck size={28} color={colors.onSurfaceMuted} />
             <Text style={styles.emptyTitle}>All caught up</Text>
             <Text style={styles.emptyText}>
               Any calendar change, task, or reminder proposed by Sync AI waits here for your consent.
@@ -100,7 +100,7 @@ export function ApprovalsTasksScreen({
             return (
               <View key={item.id} style={styles.approvalCard}>
                 <Text style={styles.metaText}>
-                  {item.agent_name} · {item.priority.toUpperCase()}
+                  {item.agent_name} · {item.priority} priority
                 </Text>
                 <Text style={styles.cardTitle}>{item.summary}</Text>
                 {!!item.conflict_warning && (
@@ -112,7 +112,7 @@ export function ApprovalsTasksScreen({
                     onPress={() => handleDecision(item.id, 'reject')}
                     disabled={isBusy}
                   >
-                    <X size={15} color={colors.onSurfaceMuted} />
+                    <X size={15} color={colors.onSurfaceSecondary} />
                     <Text style={styles.rejectLabel}>Reject</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
@@ -138,7 +138,7 @@ export function ApprovalsTasksScreen({
 
       {history.length > 0 && (
         <View style={styles.sectionBlock}>
-          <Text style={styles.sectionLabel}>RECENT DECISIONS</Text>
+          <Text style={styles.sectionLabel}>Recent Decisions</Text>
           <View style={styles.historyBox}>
             {history.slice(0, 12).map((item, idx) => (
               <View
@@ -157,7 +157,7 @@ export function ApprovalsTasksScreen({
                         : { color: colors.success },
                     ]}
                   >
-                    {item.status.toUpperCase()}
+                    {item.status}
                   </Text>
                 </View>
                 {!!item.execution_result && (
@@ -174,16 +174,16 @@ export function ApprovalsTasksScreen({
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  content: { paddingHorizontal: spacing.page, paddingTop: 4, paddingBottom: 32, gap: 18 },
+  content: { paddingHorizontal: spacing.page, paddingTop: 12, paddingBottom: 32, gap: 18 },
   title: {
     fontSize: 22,
     lineHeight: 28,
-    letterSpacing: -0.3,
-    fontWeight: '500',
+    letterSpacing: -0.4,
+    fontWeight: '700',
     color: colors.onSurface,
   },
   subtitle: {
-    fontSize: 12,
+    fontSize: 12.5,
     color: colors.onSurfaceMuted,
     marginTop: 2,
     fontVariant: ['tabular-nums'],
@@ -192,50 +192,50 @@ const styles = StyleSheet.create({
     backgroundColor: colors.errorContainer,
     borderWidth: 1,
     borderColor: colors.errorBorder,
-    borderRadius: radius.sm,
+    borderRadius: radius.md,
     padding: 12,
   },
   errorText: { fontSize: 13, color: colors.error },
   sectionBlock: { gap: 10 },
   sectionLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    letterSpacing: 0.4,
-    color: colors.onSurfaceMuted,
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.onSurfaceSecondary,
   },
   conflictCard: {
     backgroundColor: colors.warningContainer,
     borderWidth: 1,
     borderColor: colors.warningBorder,
-    borderRadius: radius.sm,
-    padding: 12,
+    borderRadius: radius.md,
+    padding: 14,
     gap: 4,
   },
   conflictHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 7,
   },
   conflictTitle: {
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 14.5,
+    fontWeight: '700',
     color: colors.onWarningContainer,
   },
   conflictReason: {
-    fontSize: 12,
+    fontSize: 12.5,
+    lineHeight: 18,
     color: colors.onWarningContainer,
   },
   emptyCard: {
-    backgroundColor: colors.surfaceSubtle,
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
-    padding: 26,
+    padding: 28,
     alignItems: 'center',
   },
   emptyTitle: {
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: '700',
     color: colors.onSurface,
     marginTop: 10,
   },
@@ -251,18 +251,20 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
-    padding: 14,
+    padding: 15,
     gap: 6,
+    ...elevation.card,
   },
   metaText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     color: colors.onSurfaceMuted,
   },
   cardTitle: {
-    fontSize: 14,
-    fontWeight: '500',
+    fontSize: 14.5,
+    fontWeight: '600',
     color: colors.onSurface,
+    lineHeight: 20,
   },
   warnText: {
     fontSize: 12,
@@ -270,52 +272,56 @@ const styles = StyleSheet.create({
   },
   actionRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 10,
     marginTop: 6,
   },
   rejectBtn: {
     flex: 1,
-    height: 38,
+    minHeight: 44,
     borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
+    backgroundColor: colors.surfaceSubtle,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
   },
   rejectLabel: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: colors.onSurfaceMuted,
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: colors.onSurfaceSecondary,
   },
   approveBtn: {
     flex: 1.5,
-    height: 38,
+    minHeight: 44,
     borderRadius: radius.sm,
     backgroundColor: colors.primary,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
+    gap: 6,
   },
   approveLabel: {
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: 13.5,
+    fontWeight: '600',
     color: colors.onPrimary,
   },
   historyBox: {
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
     borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: 14,
+    ...elevation.card,
   },
   historyRow: {
-    paddingVertical: 12,
+    paddingVertical: 13,
     gap: 3,
   },
   rowBorder: {
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    borderBottomColor: colors.borderSubtle,
   },
   historyTop: {
     flexDirection: 'row',
@@ -325,13 +331,14 @@ const styles = StyleSheet.create({
   },
   historyTitle: {
     flex: 1,
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: 13.5,
+    fontWeight: '600',
     color: colors.onSurface,
   },
   historyStatus: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
+    textTransform: 'capitalize',
   },
   historyNote: {
     fontSize: 12,

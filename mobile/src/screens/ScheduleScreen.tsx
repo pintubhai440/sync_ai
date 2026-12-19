@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { AlertTriangle, ChevronLeft, ChevronRight, Plus } from 'lucide-react-native';
 import { createQuickEvent } from '../services/api';
-import { colors, radius, spacing } from '../theme/tokens';
+import { colors, elevation, radius, spacing } from '../theme/tokens';
 import type { ReminderRecord, ScheduleEventItem, TaskRecord } from '../types';
 
 interface Props {
@@ -141,7 +141,7 @@ export function ScheduleScreen({ events, tasks, reminders, refreshing, onRefresh
             timeLabel: fmtTime(t.due_at),
             sortMs: due.getTime(),
             title: t.title,
-            subtitle: `${t.source_app.replace('_', ' ')} · ${t.priority.toUpperCase()}`,
+            subtitle: `${t.source_app.replace('_', ' ')} · ${t.priority} priority`,
           });
         }
       }
@@ -192,7 +192,7 @@ export function ScheduleScreen({ events, tasks, reminders, refreshing, onRefresh
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
-        {/* Month Header & Week Switcher */}
+        {/* Month Header & Week Controls */}
         <View style={styles.monthRow}>
           <Text style={styles.monthTitle}>{monthHeading}</Text>
           <View style={styles.weekArrows}>
@@ -203,7 +203,7 @@ export function ScheduleScreen({ events, tasks, reminders, refreshing, onRefresh
                 setSelectedDate((d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - 7));
               }}
             >
-              <ChevronLeft size={17} color={colors.onSurfaceMuted} />
+              <ChevronLeft size={18} color={colors.onSurfaceSecondary} />
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.arrowBtn}
@@ -212,16 +212,16 @@ export function ScheduleScreen({ events, tasks, reminders, refreshing, onRefresh
                 setSelectedDate((d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7));
               }}
             >
-              <ChevronRight size={17} color={colors.onSurfaceMuted} />
+              <ChevronRight size={18} color={colors.onSurfaceSecondary} />
             </TouchableOpacity>
             <TouchableOpacity style={styles.addBtn} onPress={() => setModalOpen(true)}>
-              <Plus size={15} color={colors.onPrimary} />
+              <Plus size={16} color={colors.onPrimary} />
               <Text style={styles.addBtnText}>Add</Text>
             </TouchableOpacity>
           </View>
         </View>
 
-        {/* 7-Day Week Strip with Color-Coded App Dots */}
+        {/* 7-Day Interactive Date Strip */}
         <View style={styles.weekStrip}>
           {weekDays.map((day, idx) => {
             const selected = sameDay(day, selectedDate);
@@ -269,75 +269,38 @@ export function ScheduleScreen({ events, tasks, reminders, refreshing, onRefresh
           })}
         </View>
 
-        {/* Connected App Filter Chips */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterRow}
-        >
-          <TouchableOpacity
-            style={[
-              styles.filterChip,
-              styles.filterAll,
-              appFilter === 'all' && styles.filterActiveRing,
-            ]}
-            onPress={() => setAppFilter('all')}
-          >
-            <Text style={styles.filterAllText}>All</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.filterChip,
-              { backgroundColor: colors.primaryContainer, borderColor: colors.primaryBorder },
-              appFilter === 'calendar' && styles.filterActiveRing,
-            ]}
-            onPress={() => setAppFilter('calendar')}
-          >
-            <View style={[styles.legendDot, { backgroundColor: colors.primary }]} />
-            <Text style={[styles.filterText, { color: colors.onPrimaryContainer }]}>
-              Google Calendar
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.filterChip,
-              { backgroundColor: colors.infoContainer, borderColor: colors.infoBorder },
-              appFilter === 'tasks' && styles.filterActiveRing,
-            ]}
-            onPress={() => setAppFilter('tasks')}
-          >
-            <View style={[styles.legendDot, { backgroundColor: colors.info }]} />
-            <Text style={[styles.filterText, { color: colors.onInfoContainer }]}>
-              Gmail &amp; Tasks
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.filterChip,
-              { backgroundColor: colors.successContainer, borderColor: colors.successBorder },
-              appFilter === 'reminders' && styles.filterActiveRing,
-            ]}
-            onPress={() => setAppFilter('reminders')}
-          >
-            <View style={[styles.legendDot, { backgroundColor: colors.success }]} />
-            <Text style={[styles.filterText, { color: colors.onSuccessContainer }]}>
-              Reminders
-            </Text>
-          </TouchableOpacity>
-        </ScrollView>
+        {/* Segmented Filter Controls */}
+        <View style={styles.segmentWrap}>
+          {(
+            [
+              { id: 'all', label: 'All' },
+              { id: 'calendar', label: 'Calendar' },
+              { id: 'tasks', label: 'Tasks' },
+              { id: 'reminders', label: 'Reminders' },
+            ] as const
+          ).map((tab) => {
+            const active = appFilter === tab.id;
+            return (
+              <TouchableOpacity
+                key={tab.id}
+                style={[styles.segTab, active && styles.segTabActive]}
+                onPress={() => setAppFilter(tab.id)}
+              >
+                <Text style={[styles.segText, active && styles.segTextActive]} numberOfLines={1}>
+                  {tab.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
 
         {/* Agenda Header */}
         <View style={styles.agendaHead}>
           <Text style={styles.agendaTitle}>{dayHeading}</Text>
-          <Text style={styles.agendaCount}>
-            {entriesForSelectedDay.length} item(s)
-          </Text>
+          <Text style={styles.agendaCount}>{entriesForSelectedDay.length} item(s)</Text>
         </View>
 
-        {/* Color-Coded Timeline */}
+        {/* Single-Elevation Timeline Cards */}
         {entriesForSelectedDay.length === 0 ? (
           <View style={styles.emptyCard}>
             <Text style={styles.emptyTitle}>Nothing scheduled on {dayHeading}</Text>
@@ -348,61 +311,34 @@ export function ScheduleScreen({ events, tasks, reminders, refreshing, onRefresh
         ) : (
           <View style={styles.timelineList}>
             {entriesForSelectedDay.map((entry) => {
-              const cardTheme =
-                entry.hasConflict
-                  ? {
-                      bg: colors.warningContainer,
-                      border: colors.warningBorder,
-                      fg: colors.onWarningContainer,
-                      dot: colors.warning,
-                    }
-                  : entry.app === 'calendar'
-                  ? {
-                      bg: colors.primaryContainer,
-                      border: colors.primaryBorder,
-                      fg: colors.onPrimaryContainer,
-                      dot: colors.primary,
-                    }
+              const barColor = entry.hasConflict
+                ? colors.warning
+                : entry.app === 'calendar'
+                  ? colors.primary
                   : entry.app === 'tasks'
-                  ? {
-                      bg: colors.infoContainer,
-                      border: colors.infoBorder,
-                      fg: colors.onInfoContainer,
-                      dot: colors.info,
-                    }
-                  : {
-                      bg: colors.successContainer,
-                      border: colors.successBorder,
-                      fg: colors.onSuccessContainer,
-                      dot: colors.success,
-                    };
+                    ? colors.info
+                    : colors.success;
 
               return (
                 <View key={entry.id} style={styles.timelineRow}>
-                  <Text style={styles.leftTime}>{entry.timeLabel}</Text>
+                  <Text style={styles.leftTime} numberOfLines={1}>
+                    {entry.timeLabel}
+                  </Text>
                   <View
                     style={[
                       styles.timelineCard,
-                      { backgroundColor: cardTheme.bg, borderColor: cardTheme.border },
+                      entry.hasConflict && styles.timelineCardWarn,
                     ]}
                   >
                     <View style={styles.cardTop}>
-                      <Text style={[styles.cardTitle, { color: cardTheme.fg }]}>
-                        {entry.title}
-                      </Text>
-                      <View style={[styles.legendDot, { backgroundColor: cardTheme.dot }]} />
+                      <View style={[styles.barAccent, { backgroundColor: barColor }]} />
+                      <Text style={styles.cardTitle}>{entry.title}</Text>
                     </View>
-                    <Text style={[styles.cardMeta, { color: cardTheme.fg }]}>
-                      {entry.subtitle}
-                    </Text>
-                    {!!entry.location && (
-                      <Text style={[styles.cardLoc, { color: cardTheme.fg }]}>
-                        {entry.location}
-                      </Text>
-                    )}
+                    <Text style={styles.cardMeta}>{entry.subtitle}</Text>
+                    {!!entry.location && <Text style={styles.cardLoc}>{entry.location}</Text>}
                     {entry.hasConflict && (
                       <View style={styles.conflictRow}>
-                        <AlertTriangle size={13} color={colors.error} />
+                        <AlertTriangle size={14} color={colors.error} />
                         <Text style={styles.conflictText}>{entry.conflictReason}</Text>
                       </View>
                     )}
@@ -417,6 +353,7 @@ export function ScheduleScreen({ events, tasks, reminders, refreshing, onRefresh
       <Modal visible={modalOpen} transparent animationType="slide">
         <View style={styles.modalBackdrop}>
           <View style={styles.modalSheet}>
+            <View style={styles.dragHandle} />
             <Text style={styles.modalTitle}>Add Calendar Event</Text>
             <TextInput
               style={styles.input}
@@ -457,17 +394,18 @@ export function ScheduleScreen({ events, tasks, reminders, refreshing, onRefresh
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  content: { paddingHorizontal: spacing.page, paddingTop: 4, paddingBottom: 32, gap: 18 },
+  content: { paddingHorizontal: spacing.page, paddingTop: 12, paddingBottom: 32, gap: 16 },
   monthRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   monthTitle: {
     fontSize: 22,
     lineHeight: 28,
-    letterSpacing: -0.3,
-    fontWeight: '500',
+    letterSpacing: -0.4,
+    fontWeight: '700',
     color: colors.onSurface,
   },
   weekArrows: {
@@ -476,9 +414,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   arrowBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.xs,
+    width: 38,
+    height: 38,
+    borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
@@ -490,49 +428,50 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     backgroundColor: colors.primary,
-    borderRadius: radius.xs,
-    height: 32,
-    paddingHorizontal: 10,
-    marginLeft: 4,
+    borderRadius: radius.sm,
+    height: 38,
+    paddingHorizontal: 14,
+    marginLeft: 2,
   },
   addBtnText: {
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: 13,
+    fontWeight: '600',
     color: colors.onPrimary,
   },
   weekStrip: {
     flexDirection: 'row',
-    backgroundColor: colors.surfaceSubtle,
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
     padding: 6,
     gap: 2,
+    ...elevation.card,
   },
   dayCell: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 8,
+    paddingVertical: 10,
     borderRadius: radius.sm,
     gap: 4,
   },
   dayCellSelected: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.inkDark,
   },
   dayLetter: {
     fontSize: 11,
-    fontWeight: '500',
+    fontWeight: '600',
     color: colors.onSurfaceMuted,
   },
   dayNum: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 14,
+    fontWeight: '700',
     color: colors.onSurface,
     fontVariant: ['tabular-nums'],
   },
   dayTextSelected: {
-    color: colors.onPrimary,
+    color: colors.onInkDark,
   },
   dotsRow: {
     flexDirection: 'row',
@@ -545,66 +484,60 @@ const styles = StyleSheet.create({
     height: 4,
     borderRadius: 2,
   },
-  filterRow: {
-    gap: 8,
-  },
-  filterChip: {
+  segmentWrap: {
     flexDirection: 'row',
+    backgroundColor: colors.surfaceSubtle,
+    borderRadius: radius.md,
+    padding: 4,
+    gap: 4,
+  },
+  segTab: {
+    flex: 1,
+    minHeight: 38,
     alignItems: 'center',
-    gap: 6,
-    borderRadius: radius.xs,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    justifyContent: 'center',
+    borderRadius: radius.sm,
   },
-  filterAll: {
-    backgroundColor: colors.onSurface,
-    borderColor: colors.onSurface,
+  segTabActive: {
+    backgroundColor: colors.surface,
+    ...elevation.card,
   },
-  filterAllText: {
-    fontSize: 12,
+  segText: {
+    fontSize: 12.5,
     fontWeight: '500',
-    color: colors.surface,
+    color: colors.onSurfaceMuted,
   },
-  filterActiveRing: {
-    borderWidth: 1.5,
-    borderColor: colors.primary,
-  },
-  legendDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-  },
-  filterText: {
-    fontSize: 12,
-    fontWeight: '500',
+  segTextActive: {
+    color: colors.onSurface,
+    fontWeight: '700',
   },
   agendaHead: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingTop: 2,
   },
   agendaTitle: {
-    fontSize: 15,
-    fontWeight: '500',
+    fontSize: 16,
+    fontWeight: '700',
     color: colors.onSurface,
   },
   agendaCount: {
-    fontSize: 12,
+    fontSize: 12.5,
     color: colors.onSurfaceMuted,
     fontVariant: ['tabular-nums'],
   },
   emptyCard: {
-    backgroundColor: colors.surfaceSubtle,
+    backgroundColor: colors.surface,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: 24,
+    padding: 28,
     alignItems: 'center',
   },
   emptyTitle: {
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 15,
+    fontWeight: '700',
     color: colors.onSurface,
   },
   emptyText: {
@@ -623,71 +556,92 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   leftTime: {
-    width: 66,
-    paddingTop: 12,
-    fontSize: 12,
-    fontWeight: '500',
+    width: 72,
+    paddingTop: 14,
+    fontSize: 12.5,
+    fontWeight: '600',
     color: colors.onSurfaceMuted,
     fontVariant: ['tabular-nums'],
   },
   timelineCard: {
     flex: 1,
-    borderRadius: radius.sm,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
     borderWidth: 1,
+    borderColor: colors.border,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 13,
     gap: 4,
+    ...elevation.card,
+  },
+  timelineCardWarn: {
+    backgroundColor: colors.warningContainer,
+    borderColor: colors.warningBorder,
   },
   cardTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: 8,
+  },
+  barAccent: {
+    width: 4,
+    height: 16,
+    borderRadius: 2,
   },
   cardTitle: {
     flex: 1,
-    fontSize: 14,
-    fontWeight: '500',
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: colors.onSurface,
   },
   cardMeta: {
     fontSize: 12,
+    color: colors.onSurfaceSecondary,
     fontVariant: ['tabular-nums'],
   },
   cardLoc: {
     fontSize: 12,
-    opacity: 0.85,
+    color: colors.onSurfaceMuted,
   },
   conflictRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
     marginTop: 4,
   },
   conflictText: {
     flex: 1,
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: '600',
     color: colors.error,
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(17, 24, 39, 0.3)',
+    backgroundColor: 'rgba(15, 23, 42, 0.35)',
     justifyContent: 'flex-end',
   },
   modalSheet: {
     backgroundColor: colors.surface,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    borderTopLeftRadius: radius.md,
-    borderTopRightRadius: radius.md,
-    padding: 24,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    paddingHorizontal: 22,
+    paddingTop: 12,
+    paddingBottom: 28,
     gap: 12,
+  },
+  dragHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.surfaceMuted,
+    alignSelf: 'center',
+    marginBottom: 4,
   },
   modalTitle: {
     fontSize: 17,
-    fontWeight: '600',
+    fontWeight: '700',
     color: colors.onSurface,
-    marginBottom: 4,
+    marginBottom: 2,
   },
   input: {
     backgroundColor: colors.surfaceSubtle,
@@ -695,18 +649,18 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: radius.sm,
     paddingHorizontal: 14,
-    height: 46,
-    fontSize: 14,
+    height: 48,
+    fontSize: 14.5,
     color: colors.onSurface,
   },
   modalActions: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 8,
+    marginTop: 6,
   },
   cancelBtn: {
     flex: 1,
-    height: 44,
+    height: 46,
     borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
@@ -715,12 +669,12 @@ const styles = StyleSheet.create({
   },
   cancelText: {
     fontSize: 14,
-    fontWeight: '500',
-    color: colors.onSurfaceMuted,
+    fontWeight: '600',
+    color: colors.onSurfaceSecondary,
   },
   saveBtn: {
-    flex: 1,
-    height: 44,
+    flex: 1.4,
+    height: 46,
     borderRadius: radius.sm,
     backgroundColor: colors.primary,
     alignItems: 'center',
@@ -728,7 +682,7 @@ const styles = StyleSheet.create({
   },
   saveText: {
     fontSize: 14,
-    fontWeight: '500',
+    fontWeight: '600',
     color: colors.onPrimary,
   },
 });

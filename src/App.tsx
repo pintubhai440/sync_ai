@@ -307,26 +307,26 @@ export default function App() {
             </div>
           </div>
 
-          <div className="lg:col-span-5 bg-[#F7F7F8] border border-[#E5E7EB] rounded-[6px] p-6 flex flex-col justify-between">
+          <div className="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-6 flex flex-col justify-between">
             <div>
-              <h2 className="text-sm font-semibold text-[#111827] mb-4">
+              <h2 className="text-sm font-semibold text-slate-900 mb-4">
                 Repository Deliverables
               </h2>
-              <div className="divide-y divide-[#E5E7EB] text-sm">
+              <div className="divide-y divide-slate-200 text-sm">
                 <div className="py-3 flex items-start gap-3">
                   <Smartphone className="w-4 h-4 text-[#4F46E5] mt-0.5 shrink-0" />
                   <div>
-                    <p className="font-semibold text-[#111827] font-mono text-xs">/mobile</p>
-                    <p className="text-[#575E70] mt-0.5">
-                      React Native Expo app with Sync AI onboarding, live Home insights, color-coded calendar, and voice capture.
+                    <p className="font-semibold text-slate-900 font-mono text-xs">/mobile</p>
+                    <p className="text-slate-600 mt-0.5">
+                      React Native Expo app with conversational chatbot, keyword search, Gmail insights, calendar, and voice capture.
                     </p>
                   </div>
                 </div>
                 <div className="py-3 flex items-start gap-3">
                   <Server className="w-4 h-4 text-[#4F46E5] mt-0.5 shrink-0" />
                   <div>
-                    <p className="font-semibold text-[#111827] font-mono text-xs">/backend</p>
-                    <p className="text-[#575E70] mt-0.5">
+                    <p className="font-semibold text-slate-900 font-mono text-xs">/backend</p>
+                    <p className="text-slate-600 mt-0.5">
                       FastAPI + LangGraph 6-node graph + Gemini STT + parallel Google Workspace APIs + Dockerfile.
                     </p>
                   </div>
@@ -334,8 +334,8 @@ export default function App() {
                 <div className="py-3 flex items-start gap-3">
                   <Database className="w-4 h-4 text-[#4F46E5] mt-0.5 shrink-0" />
                   <div>
-                    <p className="font-semibold text-[#111827] font-mono text-xs">PostgreSQL Schema</p>
-                    <p className="text-[#575E70] mt-0.5">
+                    <p className="font-semibold text-slate-900 font-mono text-xs">PostgreSQL Schema</p>
+                    <p className="text-slate-600 mt-0.5">
                       7 SQLAlchemy tables persisting users, OAuth tokens, events, tasks, reminders, approvals, and traces.
                     </p>
                   </div>
@@ -343,18 +343,18 @@ export default function App() {
               </div>
             </div>
 
-            <div className="pt-4 mt-4 border-t border-[#E5E7EB] text-xs text-[#575E70]">
-              Notice: AI Studio previews web code only. Run the Sync AI mobile app via Expo Go and the Python server on Railway.
+            <div className="pt-4 mt-4 border-t border-slate-200 text-xs text-slate-500">
+              AI Studio previews web code only. Run the Sync AI mobile app via Expo Go and the Python server on Railway.
             </div>
           </div>
         </section>
 
         <section id="architecture" className="space-y-6">
           <div>
-            <h2 className="text-2xl font-semibold tracking-tight text-[#111827]">
+            <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
               LangGraph Multi-Agent Pipeline
             </h2>
-            <p className="text-sm text-[#575E70] mt-1">
+            <p className="text-sm text-slate-600 mt-1">
               Every instruction flows through a deterministic stateful graph with millisecond latency tracking.
             </p>
           </div>
@@ -363,12 +363,12 @@ export default function App() {
             {AGENT_NODES.map((node) => (
               <div
                 key={node.name}
-                className="bg-[#F7F7F8] border border-[#E5E7EB] rounded-[6px] p-5 flex flex-col justify-between"
+                className="bg-slate-50 border border-slate-200 rounded-xl p-5 flex flex-col justify-between"
               >
                 <div>
-                  <p className="text-xs font-mono text-[#575E70] tabular-nums">{node.index}</p>
-                  <h3 className="text-sm font-semibold text-[#111827] mt-2">{node.name}</h3>
-                  <p className="text-xs text-[#575E70] mt-2 leading-relaxed">{node.role}</p>
+                  <p className="text-xs font-mono text-slate-500 tabular-nums">{node.index}</p>
+                  <h3 className="text-sm font-semibold text-slate-900 mt-2">{node.name}</h3>
+                  <p className="text-xs text-slate-600 mt-2 leading-relaxed">{node.role}</p>
                 </div>
               </div>
             ))}
@@ -377,22 +377,22 @@ export default function App() {
 
         <section id="deployment" className="space-y-6">
           <div>
-            <h2 className="text-2xl font-semibold tracking-tight text-[#111827]">
+            <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
               GitHub, Railway, and Expo Go Workflow
             </h2>
-            <p className="text-sm text-[#575E70] mt-1">
+            <p className="text-sm text-slate-600 mt-1">
               Follow these three steps to launch your backend and showcase the live mobile app.
             </p>
           </div>
 
           <div className="grid md:grid-cols-3 gap-6">
             {DEPLOY_STEPS.map((item) => (
-              <div key={item.step} className="bg-[#F7F7F8] border border-[#E5E7EB] rounded-[6px] p-6">
+              <div key={item.step} className="bg-slate-50 border border-slate-200 rounded-xl p-6">
                 <div className="flex items-center gap-2 text-[#4F46E5] mb-3">
                   <GitBranch className="w-4 h-4" />
-                  <span className="text-sm font-semibold text-[#111827]">{item.step}</span>
+                  <span className="text-sm font-semibold text-slate-900">{item.step}</span>
                 </div>
-                <p className="text-sm text-[#575E70] leading-relaxed">{item.detail}</p>
+                <p className="text-sm text-slate-600 leading-relaxed">{item.detail}</p>
               </div>
             ))}
           </div>
@@ -402,10 +402,10 @@ export default function App() {
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-6">
             <div>
               <h2 className="text-xl font-bold text-slate-900">
-                Live Railway Backend &amp; Judge Inspector
+                Live Railway Backend &amp; Inspector
               </h2>
               <p className="text-sm text-slate-600 mt-1">
-                Paste your deployed Railway HTTPS URL (or local FastAPI URL) to test agents and inspect PostgreSQL records live.
+                Verify your Railway FastAPI URL, run live multi-agent queries, and inspect PostgreSQL records.
               </p>
             </div>
             {health && (
@@ -428,7 +428,7 @@ export default function App() {
                 value={backendUrl}
                 onChange={(e) => setBackendUrl(e.target.value)}
                 placeholder="https://your-app.up.railway.app"
-                className="w-full h-10 px-3 text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full h-11 px-3.5 text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
               />
             </div>
             <div className="md:col-span-3">
@@ -439,7 +439,7 @@ export default function App() {
                 type="text"
                 value={userId}
                 onChange={(e) => setUserId(e.target.value)}
-                className="w-full h-10 px-3 text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full h-11 px-3.5 text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
               />
             </div>
             <div className="md:col-span-3">
@@ -447,7 +447,7 @@ export default function App() {
                 type="button"
                 onClick={verifyAndLoadDashboard}
                 disabled={busy}
-                className="w-full h-10 px-4 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                className="w-full h-11 px-4 text-sm font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
               >
                 {busy ? 'Checking...' : 'Verify & Sync'}
               </button>
@@ -469,13 +469,13 @@ export default function App() {
                 type="text"
                 value={instruction}
                 onChange={(e) => setInstruction(e.target.value)}
-                className="flex-1 h-11 px-3.5 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="flex-1 h-11 px-3.5 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
               />
               <button
                 type="button"
                 onClick={runLiveCoordinator}
                 disabled={busy || !instruction.trim()}
-                className="h-11 px-5 inline-flex items-center justify-center gap-2 text-sm font-medium text-white bg-[#4F46E5] rounded-[4px] hover:bg-indigo-700 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="h-11 px-5 inline-flex items-center justify-center gap-2 text-sm font-medium text-white bg-[#4F46E5] rounded-lg hover:bg-indigo-700 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Play className="w-4 h-4" />
                 <span>Run Agents</span>
@@ -487,7 +487,9 @@ export default function App() {
             <div className="border-t border-slate-100 pt-6 space-y-4">
               <div>
                 <h3 className="text-xs font-semibold text-slate-500 mb-1">Coordinator Reply</h3>
-                <p className="text-sm text-slate-800 leading-relaxed">{latestReply}</p>
+                <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-line">
+                  {latestReply}
+                </p>
               </div>
               {latestTrace.length > 0 && (
                 <div className="overflow-x-auto">
@@ -533,14 +535,14 @@ export default function App() {
                     No proposed actions queued yet. Run the Coordinator above to stage events, tasks, or reminders.
                   </p>
                 ) : (
-                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
                     {dashboard.approvals.map((app) => (
-                      <div key={app.id} className="p-3.5 space-y-2">
+                      <div key={app.id} className="p-4 space-y-2">
                         <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
                           <span>
                             {app.agent_name} · {app.priority} priority
                           </span>
-                          <span className="font-mono uppercase">{app.status}</span>
+                          <span className="font-mono capitalize">{app.status}</span>
                         </div>
                         <p className="text-sm font-medium text-slate-900">{app.summary}</p>
                         {app.conflict_warning && (
@@ -584,15 +586,15 @@ export default function App() {
                     No calendar events persisted yet. Approve a scheduled event or sync Google Calendar.
                   </p>
                 ) : (
-                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
                     {dashboard.events.map((ev) => (
-                      <div key={ev.id} className="p-3.5">
+                      <div key={ev.id} className="p-4">
                         <div className="flex items-center justify-between text-xs text-slate-500 font-mono tabular-nums">
                           <span>{new Date(ev.start_time).toLocaleString()}</span>
                           <span>{ev.source_app}</span>
                         </div>
                         <p className="text-sm font-medium text-slate-900 mt-1 flex items-center gap-2">
-                          <Calendar className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                          <Calendar className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                           <span>{ev.title}</span>
                         </p>
                         {ev.has_conflict && (
@@ -609,15 +611,15 @@ export default function App() {
 
         <section id="stack" className="border-t border-slate-200 pt-10">
           <h2 className="text-lg font-bold text-slate-900 mb-4">
-            Section 12.4 Technology Stack Verification
+            Technology Stack Overview
           </h2>
           <div className="overflow-x-auto bg-white border border-slate-200 rounded-xl">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="border-b border-slate-200 text-xs text-slate-500">
                   <th className="py-3 px-4 font-medium">Layer</th>
-                  <th className="py-3 px-4 font-medium">Required Stack</th>
-                  <th className="py-3 px-4 font-medium">Implemented Location</th>
+                  <th className="py-3 px-4 font-medium">Stack</th>
+                  <th className="py-3 px-4 font-medium">Location</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

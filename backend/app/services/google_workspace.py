@@ -237,9 +237,10 @@ def _credentials_for_user(db: Session, user_id: str) -> Credentials | None:
         scopes=conn.scopes.split() if conn.scopes else GOOGLE_SCOPES,
         expiry=expiry_naive,
     )
+    now_naive_utc = datetime.now(timezone.utc).replace(tzinfo=None)
     needs_refresh = bool(
         creds.expired
-        or (expiry_naive is not None and expiry_naive <= datetime.utcnow() + timedelta(minutes=2))
+        or (expiry_naive is not None and expiry_naive <= now_naive_utc + timedelta(minutes=2))
     )
     if needs_refresh and conn.refresh_token and settings.google_client_id.strip():
         try:

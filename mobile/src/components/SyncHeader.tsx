@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import Svg, { Circle } from 'react-native-svg';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { Volume2, VolumeX } from 'lucide-react-native';
 import { colors, radius, spacing } from '../theme/tokens';
 
@@ -13,7 +13,7 @@ interface Props {
   onPressBrand?: () => void;
 }
 
-export function SyncAiMark({ size = 28, primaryBg = false }: { size?: number; primaryBg?: boolean }) {
+export function SyncAiMark({ size = 32, primaryBg = false }: { size?: number; primaryBg?: boolean }) {
   return (
     <View
       style={[
@@ -21,14 +21,20 @@ export function SyncAiMark({ size = 28, primaryBg = false }: { size?: number; pr
         {
           width: size,
           height: size,
-          backgroundColor: primaryBg ? colors.primaryContainer : colors.surfaceSubtle,
+          backgroundColor: primaryBg ? colors.primaryContainer : colors.surface,
           borderColor: primaryBg ? colors.primaryBorder : colors.border,
         },
       ]}
     >
-      <Svg width={16} height={16} viewBox="0 0 16 16" fill="none">
-        <Circle cx={5.5} cy={8} r={3} stroke={colors.onSurface} strokeWidth={1.4} />
-        <Circle cx={10.5} cy={8} r={3} stroke={colors.primary} strokeWidth={1.4} />
+      <Svg width={18} height={18} viewBox="0 0 18 18" fill="none">
+        <Circle cx={6.2} cy={9} r={3.4} stroke={colors.onSurface} strokeWidth={1.6} />
+        <Circle cx={11.8} cy={9} r={3.4} stroke={colors.primary} strokeWidth={1.6} />
+        <Path
+          d="M9 6.6V11.4"
+          stroke={colors.primary}
+          strokeWidth={1.4}
+          strokeLinecap="round"
+        />
       </Svg>
     </View>
   );
@@ -51,6 +57,7 @@ export function SyncHeader({
         activeOpacity={onPressBrand ? 0.7 : 1}
         onPress={onPressBrand}
         disabled={!onPressBrand}
+        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
       >
         <SyncAiMark />
         <Text style={styles.brandText}>Sync AI</Text>
@@ -59,7 +66,7 @@ export function SyncHeader({
       <View style={styles.rightRow}>
         {showVoiceToggle && onToggleVoice && (
           <TouchableOpacity
-            style={styles.iconBtn}
+            style={[styles.iconBtn, voiceEnabled && styles.iconBtnActive]}
             onPress={onToggleVoice}
             accessibilityLabel={voiceEnabled ? 'Mute voice summary' : 'Enable voice summary'}
           >
@@ -89,25 +96,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: spacing.page,
-    paddingTop: 14,
-    paddingBottom: spacing.md,
+    paddingTop: 10,
+    paddingBottom: 10,
     backgroundColor: colors.background,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderSubtle,
   },
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
+    minHeight: 40,
   },
   logoBox: {
-    borderRadius: radius.xs,
+    borderRadius: radius.sm,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   brandText: {
-    fontSize: 15,
-    fontWeight: '600',
-    letterSpacing: -0.2,
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: -0.3,
     color: colors.onSurface,
   },
   rightRow: {
@@ -116,8 +126,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   iconBtn: {
-    width: 32,
-    height: 32,
+    width: 40,
+    height: 40,
     borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
@@ -125,19 +135,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.sm,
+  iconBtnActive: {
     backgroundColor: colors.primaryContainer,
-    borderWidth: 1,
     borderColor: colors.primaryBorder,
+  },
+  avatarBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.sm,
+    backgroundColor: colors.inkDark,
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.onPrimaryContainer,
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.onInkDark,
   },
 });

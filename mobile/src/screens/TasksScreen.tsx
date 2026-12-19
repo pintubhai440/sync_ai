@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { Bell, CheckSquare, Clock, Plus, Square } from 'lucide-react-native';
 import { createQuickTask, updateTaskStatus } from '../services/api';
-import { colors, radius, spacing } from '../theme/tokens';
+import { colors, elevation, radius, spacing } from '../theme/tokens';
 import type { ReminderRecord, TaskRecord } from '../types';
 
 interface Props {
@@ -71,11 +71,11 @@ export function TasksScreen({ tasks, reminders, refreshing, onRefresh }: Props) 
           <View>
             <Text style={styles.title}>Tasks &amp; Reminders</Text>
             <Text style={styles.subtitle}>
-              {activeCount} active · {reminders.length} reminder(s)
+              {activeCount} active · {reminders.length} scheduled reminder(s)
             </Text>
           </View>
           <TouchableOpacity style={styles.addBtn} onPress={() => setModalOpen(true)}>
-            <Plus size={15} color={colors.onPrimary} />
+            <Plus size={16} color={colors.onPrimary} />
             <Text style={styles.addBtnText}>New Task</Text>
           </TouchableOpacity>
         </View>
@@ -109,15 +109,15 @@ export function TasksScreen({ tasks, reminders, refreshing, onRefresh }: Props) 
               </Text>
             </View>
           ) : (
-            <View style={styles.listBox}>
+            <View style={styles.listCard}>
               {tasks.map((task, idx) => {
                 const done = task.status === 'completed';
-                const pTheme =
+                const pColor =
                   task.priority === 'high'
-                    ? { bg: colors.warningContainer, fg: colors.onWarningContainer }
+                    ? colors.warning
                     : task.priority === 'medium'
-                    ? { bg: colors.primaryContainer, fg: colors.onPrimaryContainer }
-                    : { bg: colors.infoContainer, fg: colors.onInfoContainer };
+                      ? colors.primary
+                      : colors.info;
 
                 return (
                   <TouchableOpacity
@@ -128,10 +128,10 @@ export function TasksScreen({ tasks, reminders, refreshing, onRefresh }: Props) 
                   >
                     <View style={styles.checkWrap}>
                       {done ? (
-                        <CheckSquare size={18} color={colors.success} />
+                        <CheckSquare size={20} color={colors.success} />
                       ) : (
                         <Square
-                          size={18}
+                          size={20}
                           color={
                             task.status === 'in_progress' ? colors.primary : colors.onSurfaceMuted
                           }
@@ -142,16 +142,15 @@ export function TasksScreen({ tasks, reminders, refreshing, onRefresh }: Props) 
                       <Text style={[styles.taskTitle, done && styles.taskTitleDone]}>
                         {task.title}
                       </Text>
-                      <View style={styles.taskMetaRow}>
-                        <View style={[styles.priorityTag, { backgroundColor: pTheme.bg }]}>
-                          <Text style={[styles.priorityText, { color: pTheme.fg }]}>
-                            {task.priority.toUpperCase()}
-                          </Text>
-                        </View>
-                        <Text style={styles.sourceLabel}>
-                          {task.status.replace('_', ' ')} · {task.source_app.replace('_', ' ')}
+                      <Text style={styles.taskMeta}>
+                        <Text style={{ color: pColor, fontWeight: '600' }}>
+                          {task.priority} priority
                         </Text>
-                      </View>
+                        {' · '}
+                        {task.status.replace('_', ' ')}
+                        {' · '}
+                        {task.source_app.replace('_', ' ')}
+                      </Text>
                     </View>
                   </TouchableOpacity>
                 );
@@ -178,7 +177,7 @@ export function TasksScreen({ tasks, reminders, refreshing, onRefresh }: Props) 
                 </View>
                 <Text style={styles.remTitle}>{rem.title}</Text>
                 <Text style={styles.remMeta}>
-                  {rem.channel.replace('_', ' ')} · {rem.status.toUpperCase()}
+                  {rem.channel.replace('_', ' ')} · {rem.status}
                 </Text>
               </View>
             ))}
@@ -189,6 +188,7 @@ export function TasksScreen({ tasks, reminders, refreshing, onRefresh }: Props) 
       <Modal visible={modalOpen} transparent animationType="slide">
         <View style={styles.modalBackdrop}>
           <View style={styles.modalSheet}>
+            <View style={styles.dragHandle} />
             <Text style={styles.modalTitle}>Create Task</Text>
             <TextInput
               style={styles.input}
@@ -205,7 +205,7 @@ export function TasksScreen({ tasks, reminders, refreshing, onRefresh }: Props) 
                   onPress={() => setPriority(p)}
                 >
                   <Text style={[styles.pChoiceText, priority === p && styles.pChoiceTextActive]}>
-                    {p.toUpperCase()}
+                    {p.charAt(0).toUpperCase() + p.slice(1)}
                   </Text>
                 </TouchableOpacity>
               ))}
@@ -227,21 +227,22 @@ export function TasksScreen({ tasks, reminders, refreshing, onRefresh }: Props) 
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
-  content: { paddingHorizontal: spacing.page, paddingTop: 4, paddingBottom: 32, gap: 16 },
+  content: { paddingHorizontal: spacing.page, paddingTop: 12, paddingBottom: 32, gap: 16 },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
   },
   title: {
     fontSize: 22,
     lineHeight: 28,
-    letterSpacing: -0.3,
-    fontWeight: '500',
+    letterSpacing: -0.4,
+    fontWeight: '700',
     color: colors.onSurface,
   },
   subtitle: {
-    fontSize: 12,
+    fontSize: 12.5,
     color: colors.onSurfaceMuted,
     marginTop: 2,
     fontVariant: ['tabular-nums'],
@@ -249,47 +250,46 @@ const styles = StyleSheet.create({
   addBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
     backgroundColor: colors.primary,
-    borderRadius: radius.xs,
-    height: 34,
-    paddingHorizontal: 12,
+    borderRadius: radius.sm,
+    height: 40,
+    paddingHorizontal: 14,
   },
   addBtnText: {
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: 13,
+    fontWeight: '600',
     color: colors.onPrimary,
   },
   segmentWrap: {
     flexDirection: 'row',
     backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    padding: 3,
+    borderRadius: radius.md,
+    padding: 4,
+    gap: 4,
   },
   segTab: {
     flex: 1,
-    paddingVertical: 8,
+    minHeight: 40,
     alignItems: 'center',
-    borderRadius: radius.xs,
+    justifyContent: 'center',
+    borderRadius: radius.sm,
   },
   segTabActive: {
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
+    ...elevation.card,
   },
   segText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '500',
     color: colors.onSurfaceMuted,
   },
   segTextActive: {
     color: colors.onSurface,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   emptyCard: {
-    backgroundColor: colors.surfaceSubtle,
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
@@ -298,7 +298,7 @@ const styles = StyleSheet.create({
   },
   emptyTitle: {
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: '700',
     color: colors.onSurface,
     marginTop: 10,
   },
@@ -309,65 +309,56 @@ const styles = StyleSheet.create({
     marginTop: 6,
     lineHeight: 19,
   },
-  listBox: {
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
+  listCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
     borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: 14,
+    ...elevation.card,
   },
   taskRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 12,
-    paddingVertical: 14,
+    paddingVertical: 15,
+    minHeight: 60,
   },
   rowBorder: {
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    borderBottomColor: colors.borderSubtle,
   },
   checkWrap: {
-    paddingTop: 2,
+    paddingTop: 1,
   },
   taskBody: {
     flex: 1,
-    gap: 6,
+    gap: 4,
   },
   taskTitle: {
-    fontSize: 14,
-    fontWeight: '500',
+    fontSize: 14.5,
+    fontWeight: '600',
     color: colors.onSurface,
   },
   taskTitleDone: {
     textDecorationLine: 'line-through',
     color: colors.onSurfaceMuted,
   },
-  taskMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  priorityTag: {
-    borderRadius: radius.xs,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  priorityText: {
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  sourceLabel: {
-    fontSize: 11,
+  taskMeta: {
+    fontSize: 12,
     color: colors.onSurfaceMuted,
   },
   remList: {
     gap: 10,
   },
   remCard: {
-    backgroundColor: colors.successContainer,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.successBorder,
-    borderRadius: radius.sm,
-    padding: 14,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    padding: 15,
     gap: 4,
+    ...elevation.card,
   },
   remTop: {
     flexDirection: 'row',
@@ -376,36 +367,44 @@ const styles = StyleSheet.create({
   },
   remTime: {
     fontSize: 12,
-    fontWeight: '500',
-    color: colors.onSuccessContainer,
+    fontWeight: '600',
+    color: colors.success,
     fontVariant: ['tabular-nums'],
   },
   remTitle: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '600',
     color: colors.onSurface,
   },
   remMeta: {
-    fontSize: 11,
-    color: colors.onSuccessContainer,
+    fontSize: 12,
+    color: colors.onSurfaceMuted,
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(17, 24, 39, 0.3)',
+    backgroundColor: 'rgba(15, 23, 42, 0.35)',
     justifyContent: 'flex-end',
   },
   modalSheet: {
     backgroundColor: colors.surface,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    borderTopLeftRadius: radius.md,
-    borderTopRightRadius: radius.md,
-    padding: 24,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    paddingHorizontal: 22,
+    paddingTop: 12,
+    paddingBottom: 28,
     gap: 12,
+  },
+  dragHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.surfaceMuted,
+    alignSelf: 'center',
+    marginBottom: 4,
   },
   modalTitle: {
     fontSize: 17,
-    fontWeight: '600',
+    fontWeight: '700',
     color: colors.onSurface,
   },
   input: {
@@ -414,8 +413,8 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: radius.sm,
     paddingHorizontal: 14,
-    height: 46,
-    fontSize: 14,
+    height: 48,
+    fontSize: 14.5,
     color: colors.onSurface,
   },
   priorityPicker: {
@@ -424,24 +423,25 @@ const styles = StyleSheet.create({
   },
   pChoice: {
     flex: 1,
-    paddingVertical: 10,
-    borderRadius: radius.xs,
+    minHeight: 42,
+    borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   pChoiceActive: {
     backgroundColor: colors.primaryContainer,
     borderColor: colors.primary,
   },
   pChoiceText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '500',
     color: colors.onSurfaceMuted,
   },
   pChoiceTextActive: {
-    color: colors.onPrimaryContainer,
-    fontWeight: '600',
+    color: colors.primary,
+    fontWeight: '700',
   },
   modalActions: {
     flexDirection: 'row',
@@ -450,7 +450,7 @@ const styles = StyleSheet.create({
   },
   cancelBtn: {
     flex: 1,
-    height: 44,
+    height: 46,
     borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
@@ -459,12 +459,12 @@ const styles = StyleSheet.create({
   },
   cancelText: {
     fontSize: 14,
-    fontWeight: '500',
-    color: colors.onSurfaceMuted,
+    fontWeight: '600',
+    color: colors.onSurfaceSecondary,
   },
   saveBtn: {
-    flex: 1,
-    height: 44,
+    flex: 1.4,
+    height: 46,
     borderRadius: radius.sm,
     backgroundColor: colors.primary,
     alignItems: 'center',
@@ -472,7 +472,7 @@ const styles = StyleSheet.create({
   },
   saveText: {
     fontSize: 14,
-    fontWeight: '500',
+    fontWeight: '600',
     color: colors.onPrimary,
   },
 });

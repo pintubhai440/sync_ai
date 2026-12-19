@@ -1,23 +1,31 @@
+import { Platform } from 'react-native';
+
 export const colors = {
-  background: '#FFFFFF',
+  background: '#F8FAFC',
   surface: '#FFFFFF',
-  surfaceSubtle: '#F7F7F8',
-  onSurface: '#111827',
-  onSurfaceMuted: '#575E70',
-  border: '#E5E7EB',
-  borderSubtle: '#F3F4F6',
+  surfaceSubtle: '#F1F5F9',
+  surfaceMuted: '#E2E8F0',
+  onSurface: '#0F172A',
+  onSurfaceSecondary: '#334155',
+  onSurfaceMuted: '#64748B',
+  border: '#E2E8F0',
+  borderSubtle: '#F1F5F9',
 
   primary: '#4F46E5',
+  primaryPressed: '#4338CA',
   onPrimary: '#FFFFFF',
-  primaryContainer: '#F2EFFF',
-  onPrimaryContainer: '#3323CC',
+  primaryContainer: '#EEF2FF',
+  onPrimaryContainer: '#312E81',
   primaryBorder: 'rgba(79, 70, 229, 0.22)',
+
+  inkDark: '#0F172A',
+  onInkDark: '#F8FAFC',
 
   success: '#059669',
   onSuccess: '#FFFFFF',
   successContainer: '#ECFDF5',
   onSuccessContainer: '#065F46',
-  successBorder: 'rgba(5, 150, 105, 0.22)',
+  successBorder: 'rgba(5, 150, 105, 0.24)',
 
   info: '#0284C7',
   onInfo: '#FFFFFF',
@@ -29,20 +37,21 @@ export const colors = {
   onWarning: '#FFFFFF',
   warningContainer: '#FFFBEB',
   onWarningContainer: '#92400E',
-  warningBorder: 'rgba(217, 119, 6, 0.25)',
+  warningBorder: 'rgba(217, 119, 6, 0.28)',
 
-  error: '#BA1A1A',
+  error: '#DC2626',
   onError: '#FFFFFF',
   errorContainer: '#FEF2F2',
-  errorBorder: 'rgba(186, 26, 26, 0.25)',
+  errorBorder: 'rgba(220, 38, 38, 0.25)',
 } as const;
 
 export const radius = {
   none: 0,
-  xs: 2,
-  sm: 4,
-  md: 6,
-  lg: 8,
+  xs: 6,
+  sm: 10,
+  md: 14,
+  lg: 18,
+  xl: 24,
   full: 9999,
 } as const;
 
@@ -52,5 +61,32 @@ export const spacing = {
   md: 16,
   lg: 24,
   xl: 32,
-  page: 20,
+  page: 18,
+} as const;
+
+export const elevation = {
+  card: Platform.select({
+    ios: {
+      shadowColor: '#0F172A',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.05,
+      shadowRadius: 8,
+    },
+    android: {
+      elevation: 2,
+    },
+    default: {},
+  }),
+  floating: Platform.select({
+    ios: {
+      shadowColor: '#0F172A',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.12,
+      shadowRadius: 16,
+    },
+    android: {
+      elevation: 6,
+    },
+    default: {},
+  }),
 } as const;

@@ -263,8 +263,10 @@ def transcribe_voice_base64(
     raw_b64 = payload.audio_base64.strip()
     if "," in raw_b64 and raw_b64.lower().startswith("data:"):
         raw_b64 = raw_b64.split(",", 1)[1]
+    cleaned_b64 = "".join(raw_b64.split())
+    cleaned_b64 += "=" * ((4 - len(cleaned_b64) % 4) % 4)
     try:
-        audio_bytes = base64.b64decode(raw_b64, validate=True)
+        audio_bytes = base64.b64decode(cleaned_b64, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise HTTPException(status_code=400, detail="Invalid base64 audio payload.") from exc
 

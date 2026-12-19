@@ -226,40 +226,57 @@ export async function uploadVoiceAndCoordinate(
     return uploadMultipartWithXhr(`${baseUrl}/api/voice/transcribe`, formData);
   }
 
+  let audioBase64: string | null = null;
+  let readErr: unknown = null;
   try {
-    const audioBase64 = await readUriAsBase64(audioUri);
-    return await requestJson<{
-      transcript: string;
-      coordination: CoordinateResponse | null;
-    }>('/api/voice/transcribe-base64', {
-      method: 'POST',
-      body: JSON.stringify({
-        user_id: userId,
-        audio_base64: audioBase64,
-        mime_type: type,
-        timezone_name: timezone,
-        auto_coordinate: true,
-        chat_history: recentHistory,
-      }),
-    });
-  } catch (base64Err) {
-    // Fallback to React Native native XMLHttpRequest multipart if blob encoding failed
-    const formData = new FormData();
-    formData.append('audio', {
-      uri: audioUri,
-      name,
-      type,
-    } as unknown as Blob);
-    formData.append('user_id', userId);
-    formData.append('timezone_name', timezone);
-    formData.append('auto_coordinate', 'true');
-    formData.append('chat_history_json', JSON.stringify(recentHistory));
+    audioBase64 = await readUriAsBase64(audioUri);
+  } catch (err) {
+    readErr = err;
+  }
 
+  if (audioBase64) {
     try {
-      return await uploadMultipartWithXhr(`${baseUrl}/api/voice/transcribe`, formData);
-    } catch {
-      throw base64Err;
+      return await requestJson<{
+        transcript: string;
+        coordination: CoordinateResponse | null;
+      }>('/api/voice/transcribe-base64', {
+        method: 'POST',
+        body: JSON.stringify({
+          user_id: userId,
+          audio_base64: audioBase64,
+          mime_type: type,
+          timezone_name: timezone,
+          auto_coordinate: true,
+          chat_history: recentHistory,
+        }),
+      });
+    } catch (apiErr) {
+      const msg = apiErr instanceof Error ? apiErr.message.toLowerCase() : '';
+      if (!msg.includes('404') && !msg.includes('not found') && !msg.includes('405')) {
+        throw apiErr;
+      }
     }
+  }
+
+  // Fallback to React Native native XMLHttpRequest multipart if blob encoding failed or backend lacks base64 route
+  const formData = new FormData();
+  formData.append('audio', {
+    uri: audioUri,
+    name,
+    type,
+  } as unknown as Blob);
+  formData.append('user_id', userId);
+  formData.append('timezone_name', timezone);
+  formData.append('auto_coordinate', 'true');
+  formData.append('chat_history_json', JSON.stringify(recentHistory));
+
+  try {
+    return await uploadMultipartWithXhr(`${baseUrl}/api/voice/transcribe`, formData);
+  } catch (xhrErr) {
+    if (xhrErr instanceof Error) {
+      throw xhrErr;
+    }
+    throw readErr instanceof Error ? readErr : new Error('Voice upload failed.');
   }
 }
 

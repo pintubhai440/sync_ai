@@ -19,6 +19,7 @@ import {
   useAudioRecorderState,
 } from 'expo-audio';
 import * as Speech from 'expo-speech';
+import Svg, { Circle } from 'react-native-svg';
 import {
   AlertTriangle,
   ArrowUp,
@@ -27,6 +28,7 @@ import {
   Mail,
   Mic,
   RotateCcw,
+  Search,
   Sparkles,
   Square,
   Volume2,
@@ -39,7 +41,7 @@ import {
   uploadVoiceAndCoordinate,
 } from '../services/api';
 import { scheduleLocalReminderNotification } from '../services/notifications';
-import { colors, radius, spacing } from '../theme/tokens';
+import { colors, elevation, radius, spacing } from '../theme/tokens';
 import type {
   ChatHistoryTurn,
   CoordinateResponse,
@@ -83,14 +85,14 @@ interface KeywordSuggestion {
 const KEYWORD_SUGGESTIONS: KeywordSuggestion[] = [
   {
     id: 'kw-today-report',
-    keyword: 'Today Meetings',
-    hint: 'Aaj ki scheduled meetings ka report',
+    keyword: 'Today Report',
+    hint: 'Aaj ki scheduled meetings aur tasks ka report',
     prompt: 'Aaj ka scheduled meeting report do',
   },
   {
     id: 'kw-gmail-summary',
     keyword: 'Gmail Summary',
-    hint: 'Recent inbox emails aur important alerts summarize karo',
+    hint: 'Recent inbox emails aur deadlines summarize karo',
     prompt: 'Mere recent Gmail emails ka summary do',
   },
   {
@@ -107,37 +109,37 @@ const KEYWORD_SUGGESTIONS: KeywordSuggestion[] = [
   },
   {
     id: 'kw-tasks',
-    keyword: 'Pending Tasks',
-    hint: 'High priority tasks aur reminders dikhao',
+    keyword: 'Tasks',
+    hint: 'Pending high-priority tasks aur reminders dikhao',
     prompt: 'Mere pending tasks aur reminders dikhao',
   },
   {
     id: 'kw-reminder',
-    keyword: 'Set Reminder',
+    keyword: 'Reminder',
     hint: 'Kisi kaam ke liye push reminder lagao',
     prompt: 'Kal subah 10 AM Demo Prep ka reminder lagao',
   },
 ];
 
-const CHATBOX_EXAMPLES: Array<{ title: string; tag: string; prompt: string }> = [
+const CHATBOX_EXAMPLES: Array<{ title: string; category: string; prompt: string }> = [
   {
-    title: 'Today Schedule Report',
-    tag: 'Report',
+    title: 'Today Meeting Report',
+    category: 'Schedule',
     prompt: 'Aaj ka scheduled meeting report do',
   },
   {
-    title: 'Summarize Gmail Emails',
-    tag: 'Gmail',
+    title: 'Summarize Gmail Inbox',
+    category: 'Gmail',
     prompt: 'Mere recent Gmail emails ka summary do',
   },
   {
     title: 'Add Multiple Meetings',
-    tag: 'Agent',
+    category: 'Multi-Agent',
     prompt: 'Kal 11 AM Design Review aur 4 PM Demo Call add karo',
   },
   {
-    title: 'Check Conflicts & Tasks',
-    tag: 'Conflict',
+    title: 'Detect Conflicts & Rank Tasks',
+    category: 'Conflict Radar',
     prompt: 'Aaj ke conflicts check karo aur tasks prioritize karo',
   },
 ];
@@ -156,6 +158,14 @@ function getGreeting(): string {
   return 'Good evening';
 }
 
+function getTodayDateLine(): string {
+  return new Date().toLocaleDateString(undefined, {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
 function dotColorForEvent(ev: ScheduleEventItem): string {
   if (ev.has_conflict) return colors.warning;
   if (ev.source_app === 'google_calendar') return colors.primary;
@@ -167,6 +177,43 @@ function formatClock(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '--:--';
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function CompletionRing({ completed, total }: { completed: number; total: number }) {
+  const size = 44;
+  const strokeWidth = 4;
+  const r = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * r;
+  const ratio = total > 0 ? Math.min(1, Math.max(0, completed / total)) : 0;
+  const strokeDashoffset = circumference * (1 - ratio);
+
+  return (
+    <View style={styles.ringWrap}>
+      <Svg width={size} height={size}>
+        <Circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          stroke={colors.surfaceMuted}
+          strokeWidth={strokeWidth}
+          fill="none"
+        />
+        <Circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          stroke={colors.primary}
+          strokeWidth={strokeWidth}
+          strokeDasharray={`${circumference} ${circumference}`}
+          strokeDashoffset={strokeDashoffset}
+          strokeLinecap="round"
+          transform={`rotate(-90 ${size / 2} ${size / 2})`}
+          fill="none"
+        />
+      </Svg>
+      <Text style={styles.ringLabel}>{Math.round(ratio * 100)}%</Text>
+    </View>
+  );
 }
 
 export function CommandScreen({
@@ -203,7 +250,7 @@ export function CommandScreen({
 
   const filteredSuggestions = useMemo(() => {
     const emailSuggestions: KeywordSuggestion[] = gmailHighlights.slice(0, 4).map((em) => {
-      const cleanSubj = (em.subject || 'Email').slice(0, 44);
+      const cleanSubj = (em.subject || 'Email').slice(0, 46);
       return {
         id: `em-${em.id}`,
         keyword: 'Gmail',
@@ -244,7 +291,7 @@ export function CommandScreen({
 
     const todayEvents = events.filter((e) => new Date(e.start_time).toDateString() === todayKey);
     const activeTasks = tasks.filter((t) => t.status !== 'completed');
-    const completedToday = tasks.filter((t) => t.status === 'completed').length;
+    const completedTasks = tasks.filter((t) => t.status === 'completed').length;
     const weeklyItems =
       events.filter((e) => {
         const ts = new Date(e.start_time).getTime();
@@ -253,7 +300,8 @@ export function CommandScreen({
 
     return {
       todayCount: todayEvents.length + activeTasks.length,
-      completedCount: completedToday,
+      completedCount: completedTasks,
+      totalTasks: tasks.length,
       weeklyCount: weeklyItems,
       todaySchedule: (todayEvents.length > 0 ? todayEvents : events).slice(0, 5),
     };
@@ -367,7 +415,7 @@ export function CommandScreen({
       });
 
       if (!uri) {
-        throw new Error('No audio recorded. Please hold/speak for at least 1 second and tap stop.');
+        throw new Error('No audio recorded. Please speak clearly for at least 1 second and tap stop.');
       }
 
       const priorHistory = buildHistoryPayload(messages);
@@ -480,11 +528,14 @@ export function CommandScreen({
         keyboardShouldPersistTaps="always"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefreshDashboard} />}
       >
-        {/* Greeting + Optional New Chat */}
+        {/* Executive Greeting Header */}
         <View style={styles.greetingRow}>
-          <Text style={styles.greeting}>
-            {getGreeting()}, {userName}
-          </Text>
+          <View style={styles.greetingTextWrap}>
+            <Text style={styles.dateKicker}>{getTodayDateLine()}</Text>
+            <Text style={styles.greeting}>
+              {getGreeting()}, {userName}
+            </Text>
+          </View>
           {messages.length > 0 && (
             <TouchableOpacity
               style={styles.clearBtn}
@@ -494,17 +545,18 @@ export function CommandScreen({
                 setErrorMsg(null);
               }}
             >
-              <RotateCcw size={13} color={colors.onSurfaceMuted} />
+              <RotateCcw size={14} color={colors.onSurfaceSecondary} />
               <Text style={styles.clearBtnText}>New Chat</Text>
             </TouchableOpacity>
           )}
         </View>
 
-        {/* Chatbot Input Bar with embedded Send / Mic */}
+        {/* Elevated Command Composer with Search, Send & Voice Mic */}
         <View style={[styles.promptBar, inputFocused && styles.promptBarFocused]}>
+          <Search size={17} color={inputFocused ? colors.primary : colors.onSurfaceMuted} />
           <TextInput
             style={styles.promptInput}
-            placeholder="Search or ask Sync AI (meetings, Gmail, tasks)..."
+            placeholder="Search or ask Sync AI..."
             placeholderTextColor={colors.onSurfaceMuted}
             value={instruction}
             onChangeText={setInstruction}
@@ -536,7 +588,7 @@ export function CommandScreen({
                 {loading ? (
                   <ActivityIndicator size="small" color={colors.onPrimary} />
                 ) : (
-                  <ArrowUp size={16} color={colors.onPrimary} />
+                  <ArrowUp size={17} color={colors.onPrimary} />
                 )}
               </TouchableOpacity>
             )}
@@ -558,59 +610,53 @@ export function CommandScreen({
           </View>
         </View>
 
-        {/* Automatic Keyword Suggestions when tapping Search / Input box */}
+        {/* Automatic Keyword Suggestions Panel */}
         {inputFocused && !recordingActive && (
           <View style={styles.suggestionPanel}>
             <View style={styles.suggestionHeader}>
-              <View style={styles.replyTitleRow}>
-                <Sparkles size={13} color={colors.primary} />
-                <Text style={styles.suggestionTitle}>Quick Keywords — Tap for instant answer</Text>
-              </View>
+              <Text style={styles.suggestionTitle}>Suggested Keywords</Text>
               <TouchableOpacity
+                style={styles.suggestionClose}
                 onPress={() => {
                   setInputFocused(false);
                   Keyboard.dismiss();
                 }}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                <X size={15} color={colors.onSurfaceMuted} />
+                <X size={16} color={colors.onSurfaceMuted} />
               </TouchableOpacity>
             </View>
-            <View style={styles.suggestionList}>
-              {filteredSuggestions.map((item) => (
-                <TouchableOpacity
-                  key={item.id}
-                  style={styles.suggestionRow}
-                  onPress={() => handleSelectSuggestion(item)}
-                  disabled={loading}
-                >
-                  <View style={styles.keywordBadge}>
-                    <Text style={styles.keywordBadgeText}>{item.keyword}</Text>
-                  </View>
-                  <Text style={styles.suggestionHint} numberOfLines={1}>
-                    {item.hint}
-                  </Text>
-                  <ChevronRight size={14} color={colors.onSurfaceMuted} />
-                </TouchableOpacity>
-              ))}
-            </View>
+            {filteredSuggestions.map((item, idx) => (
+              <TouchableOpacity
+                key={item.id}
+                style={[
+                  styles.suggestionRow,
+                  idx < filteredSuggestions.length - 1 && styles.rowHairline,
+                ]}
+                onPress={() => handleSelectSuggestion(item)}
+                disabled={loading}
+              >
+                <Text style={styles.suggestionKeyword}>{item.keyword}</Text>
+                <Text style={styles.suggestionHint} numberOfLines={1}>
+                  {item.hint}
+                </Text>
+                <ChevronRight size={15} color={colors.onSurfaceMuted} />
+              </TouchableOpacity>
+            ))}
           </View>
         )}
 
-        {/* Live Recording Status Banner */}
+        {/* Live Voice Recording Banner */}
         {recordingActive && (
           <TouchableOpacity style={styles.recordingBanner} onPress={stopVoiceRecording}>
             <View style={styles.recordingDot} />
-            <Text style={styles.recordingText}>
-              Listening ({recordingSecs}s)... Speak now
-            </Text>
+            <Text style={styles.recordingText}>Listening ({recordingSecs}s) · Tap to send</Text>
             <View style={styles.stopChip}>
               <Text style={styles.stopChipText}>Stop &amp; Send</Text>
             </View>
           </TouchableOpacity>
         )}
 
-        {/* Quick Prompts */}
+        {/* Quick Command Scroller */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -631,66 +677,74 @@ export function CommandScreen({
           ))}
         </ScrollView>
 
-        {/* 3-Column Stat Strip */}
-        <View style={styles.statStrip}>
-          <View style={[styles.statCol, styles.statPrimary, styles.statDivider]}>
-            <Text style={[styles.statNumber, { color: colors.onPrimaryContainer }]}>
-              {stats.todayCount}
-            </Text>
-            <Text style={[styles.statLabel, { color: colors.onPrimaryContainer }]}>
-              Today&apos;s Tasks
-            </Text>
+        {/* Daily Briefing Card: SVG Progress Ring + Tabular Metrics + Gmail Sync Row */}
+        <View style={styles.briefingCard}>
+          <View style={styles.briefingTop}>
+            <CompletionRing completed={stats.completedCount} total={stats.totalTasks} />
+            <View style={styles.metricRow}>
+              <View style={styles.metricItem}>
+                <Text style={styles.metricVal}>{stats.todayCount}</Text>
+                <Text style={styles.metricLabel}>Today</Text>
+              </View>
+              <View style={styles.metricDivider} />
+              <View style={styles.metricItem}>
+                <Text style={styles.metricVal}>{stats.completedCount}</Text>
+                <Text style={styles.metricLabel}>Done</Text>
+              </View>
+              <View style={styles.metricDivider} />
+              <View style={styles.metricItem}>
+                <Text style={styles.metricVal}>{stats.weeklyCount}</Text>
+                <Text style={styles.metricLabel}>7 Days</Text>
+              </View>
+              <View style={styles.metricDivider} />
+              <View style={styles.metricItem}>
+                <Text
+                  style={[
+                    styles.metricVal,
+                    pendingApprovals.length > 0 && { color: colors.primary },
+                  ]}
+                >
+                  {pendingApprovals.length}
+                </Text>
+                <Text style={styles.metricLabel}>Approvals</Text>
+              </View>
+            </View>
           </View>
-          <View style={[styles.statCol, styles.statSuccess, styles.statDivider]}>
-            <Text style={[styles.statNumber, { color: colors.onSuccessContainer }]}>
-              {stats.completedCount}
-            </Text>
-            <Text style={[styles.statLabel, { color: colors.onSuccessContainer }]}>
-              Completed
-            </Text>
-          </View>
-          <View style={[styles.statCol, styles.statInfo]}>
-            <Text style={[styles.statNumber, { color: colors.onInfoContainer }]}>
-              {stats.weeklyCount}
-            </Text>
-            <Text style={[styles.statLabel, { color: colors.onInfoContainer }]}>Weekly</Text>
-          </View>
-        </View>
 
-        {/* Gmail Status Strip */}
-        <TouchableOpacity
-          style={[
-            styles.gmailStrip,
-            Boolean(googleConnected && gmailError) && styles.gmailStripWarn,
-          ]}
-          onPress={onOpenSettings}
-          activeOpacity={0.75}
-        >
-          <Mail
-            size={14}
-            color={
-              gmailError
-                ? colors.warning
-                : googleConnected
-                  ? colors.primary
-                  : colors.onSurfaceMuted
-            }
-          />
-          <Text
+          <TouchableOpacity
             style={[
-              styles.gmailStripText,
-              Boolean(googleConnected && gmailError) && styles.gmailStripWarnText,
+              styles.gmailRow,
+              Boolean(googleConnected && gmailError) && styles.gmailRowWarn,
             ]}
-            numberOfLines={2}
+            onPress={onOpenSettings}
+            activeOpacity={0.7}
           >
-            {!googleConnected
-              ? 'Connect Gmail & Google Calendar in Settings for email-aware chat'
-              : gmailError
-                ? `Gmail sync issue: ${gmailError}`
-                : `Gmail & Calendar connected · ${gmailHighlights.length} recent email(s) synced for chat`}
-          </Text>
-          <ChevronRight size={14} color={colors.onSurfaceMuted} />
-        </TouchableOpacity>
+            <Mail
+              size={15}
+              color={
+                gmailError
+                  ? colors.warning
+                  : googleConnected
+                    ? colors.primary
+                    : colors.onSurfaceMuted
+              }
+            />
+            <Text
+              style={[
+                styles.gmailRowText,
+                Boolean(googleConnected && gmailError) && styles.gmailRowWarnText,
+              ]}
+              numberOfLines={2}
+            >
+              {!googleConnected
+                ? 'Connect Google Workspace in Settings for Calendar & Gmail chat'
+                : gmailError
+                  ? `Gmail sync issue: ${gmailError}`
+                  : `Google Workspace synced · ${gmailHighlights.length} recent email(s) ready`}
+            </Text>
+            <ChevronRight size={15} color={colors.onSurfaceMuted} />
+          </TouchableOpacity>
+        </View>
 
         {errorMsg && (
           <View style={styles.errorBox}>
@@ -698,39 +752,40 @@ export function CommandScreen({
           </View>
         )}
 
-        {/* Chatbox Examples Card when Empty OR Multi-Turn Thread */}
+        {/* Chatbox: Interactive Examples Launcher (empty) OR Multi-Turn Thread */}
         {messages.length === 0 ? (
           loading ? (
             <View style={styles.thinkingBubble}>
               <ActivityIndicator size="small" color={colors.primary} />
               <Text style={styles.thinkingText}>
-                Coordinating LangGraph agents &amp; checking schedule...
+                Running multi-agent check across calendar, tasks &amp; Gmail...
               </Text>
             </View>
           ) : (
             <View style={styles.examplesBox}>
-              <View style={styles.examplesHeader}>
-                <Sparkles size={15} color={colors.primary} />
-                <Text style={styles.examplesTitle}>Sync AI Chatbox — Try an Example</Text>
+              <View style={styles.examplesHead}>
+                <Text style={styles.examplesTitle}>Ask Sync AI</Text>
+                <Text style={styles.examplesKicker}>Tap any example to start</Text>
               </View>
-              <Text style={styles.examplesSubtitle}>
-                Tap an example below or click the search bar above for keyword suggestions &amp; mic voice commands:
-              </Text>
-              <View style={styles.examplesGrid}>
+              <View style={styles.examplesList}>
                 {CHATBOX_EXAMPLES.map((ex, idx) => (
                   <TouchableOpacity
                     key={idx}
-                    style={styles.exampleItem}
+                    style={[
+                      styles.exampleRow,
+                      idx < CHATBOX_EXAMPLES.length - 1 && styles.rowHairline,
+                    ]}
                     onPress={() => handleRunText(ex.prompt)}
                     disabled={loading || recordingActive}
                   >
-                    <View style={styles.exampleTopRow}>
+                    <View style={styles.exampleContent}>
+                      <Text style={styles.exampleMeta}>{ex.category}</Text>
                       <Text style={styles.exampleItemTitle}>{ex.title}</Text>
-                      <View style={styles.exampleTag}>
-                        <Text style={styles.exampleTagText}>{ex.tag}</Text>
-                      </View>
+                      <Text style={styles.examplePromptText} numberOfLines={1}>
+                        “{ex.prompt}”
+                      </Text>
                     </View>
-                    <Text style={styles.examplePromptText}>“{ex.prompt}”</Text>
+                    <ChevronRight size={16} color={colors.onSurfaceMuted} />
                   </TouchableOpacity>
                 ))}
               </View>
@@ -744,10 +799,7 @@ export function CommandScreen({
                   <View key={msg.id} style={styles.userBubbleWrap}>
                     <View style={styles.userBubble}>
                       {msg.inputMode === 'voice' && (
-                        <View style={styles.voiceBadge}>
-                          <Mic size={11} color={colors.onPrimary} />
-                          <Text style={styles.voiceBadgeText}>Voice</Text>
-                        </View>
+                        <Text style={styles.voiceMetaLabel}>Voice transcript</Text>
                       )}
                       <Text style={styles.userBubbleText}>{msg.text}</Text>
                     </View>
@@ -777,11 +829,12 @@ export function CommandScreen({
                             onPress={() => speakSummary(resp.voice_summary, true)}
                             accessibilityLabel="Speak answer"
                           >
-                            <Volume2 size={14} color={colors.primary} />
+                            <Volume2 size={15} color={colors.primary} />
                           </TouchableOpacity>
                         )}
                         {resp && resp.trace.length > 0 && (
                           <TouchableOpacity
+                            style={styles.traceBtn}
                             onPress={() =>
                               setOpenTraces((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
                             }
@@ -803,19 +856,25 @@ export function CommandScreen({
                           setOpenEmails((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
                         }
                       >
-                        <Mail size={13} color={colors.info} />
+                        <Mail size={14} color={colors.info} />
                         <Text style={styles.emailToggleText}>
                           {emailsOpen
-                            ? 'Hide Gmail Inbox Snippets'
-                            : `Gmail Context (${msgEmails.length} email${msgEmails.length > 1 ? 's' : ''})`}
+                            ? 'Hide Gmail Context'
+                            : `Referenced Gmail (${msgEmails.length} email${msgEmails.length > 1 ? 's' : ''})`}
                         </Text>
                       </TouchableOpacity>
                     )}
 
                     {emailsOpen && msgEmails.length > 0 && (
                       <View style={styles.emailList}>
-                        {msgEmails.slice(0, 5).map((em) => (
-                          <View key={em.id} style={styles.emailItem}>
+                        {msgEmails.slice(0, 5).map((em, i) => (
+                          <View
+                            key={em.id}
+                            style={[
+                              styles.emailItem,
+                              i < Math.min(msgEmails.length, 5) - 1 && styles.rowHairline,
+                            ]}
+                          >
                             <Text style={styles.emailSubject} numberOfLines={1}>
                               {em.subject}
                             </Text>
@@ -831,15 +890,15 @@ export function CommandScreen({
                   {resp && resp.conflicts_detected.length > 0 && (
                     <View style={styles.conflictBox}>
                       <View style={styles.conflictTop}>
-                        <AlertTriangle size={15} color={colors.warning} />
+                        <AlertTriangle size={16} color={colors.warning} />
                         <Text style={styles.conflictHeading}>
-                          {resp.conflicts_detected.length} Conflict(s) Found
+                          {resp.conflicts_detected.length} Conflict(s) Detected
                         </Text>
                       </View>
                       {resp.conflicts_detected.map((c, idx) => (
                         <View key={idx} style={styles.conflictItem}>
                           <Text style={styles.conflictName}>
-                            {c.title} · {c.severity.toUpperCase()}
+                            {c.title} · {c.severity} priority
                           </Text>
                           <Text style={styles.conflictReason}>{c.reason}</Text>
                           {!!c.resolution && (
@@ -854,7 +913,7 @@ export function CommandScreen({
                     <View style={styles.approvalSection}>
                       <View style={styles.approvalHeaderRow}>
                         <Text style={styles.sectionSubLabel}>
-                          PROPOSED ACTIONS ({resp.pending_approvals.length})
+                          Proposed Actions ({resp.pending_approvals.length})
                         </Text>
                         {msgPendingCount > 1 && (
                           <TouchableOpacity
@@ -879,7 +938,7 @@ export function CommandScreen({
                         return (
                           <View key={app.id} style={styles.approvalCard}>
                             <Text style={styles.approvalMeta}>
-                              {app.agent_name} · {app.priority.toUpperCase()}
+                              {app.agent_name} · {app.priority} priority
                             </Text>
                             <Text style={styles.approvalSummary}>{app.summary}</Text>
                             {!!app.conflict_warning && (
@@ -892,7 +951,7 @@ export function CommandScreen({
                                   onPress={() => handleApproval(app.id, 'reject')}
                                   disabled={isBusy}
                                 >
-                                  <X size={15} color={colors.onSurfaceMuted} />
+                                  <X size={15} color={colors.onSurfaceSecondary} />
                                   <Text style={styles.rejectText}>Reject</Text>
                                 </TouchableOpacity>
                                 <TouchableOpacity
@@ -912,7 +971,7 @@ export function CommandScreen({
                               </View>
                             ) : (
                               <Text style={styles.resolvedText}>
-                                {app.status.toUpperCase()} — {app.execution_result || 'Saved'}
+                                {app.status} — {app.execution_result || 'Saved'}
                               </Text>
                             )}
                           </View>
@@ -930,27 +989,28 @@ export function CommandScreen({
               <View style={styles.thinkingBubble}>
                 <ActivityIndicator size="small" color={colors.primary} />
                 <Text style={styles.thinkingText}>
-                  Coordinating LangGraph agents &amp; checking schedule...
+                  Running multi-agent check across calendar, tasks &amp; Gmail...
                 </Text>
               </View>
             )}
           </View>
         )}
 
-        {/* Today's Schedule */}
+        {/* Today's Schedule Section */}
         <View style={styles.scheduleSection}>
           <View style={styles.scheduleHeaderRow}>
             <Text style={styles.scheduleHeading}>Today&apos;s Schedule</Text>
-            <TouchableOpacity onPress={onOpenCalendar}>
+            <TouchableOpacity onPress={onOpenCalendar} style={styles.seeAllBtn}>
               <Text style={styles.seeAllLink}>See Calendar</Text>
+              <ChevronRight size={14} color={colors.primary} />
             </TouchableOpacity>
           </View>
 
-          <View style={styles.scheduleList}>
+          <View style={styles.scheduleCard}>
             {stats.todaySchedule.length === 0 ? (
               <View style={styles.emptyRow}>
                 <Text style={styles.emptyRowText}>
-                  No events synced yet. Ask Sync AI above or connect Calendar in Settings.
+                  No events synced yet. Ask Sync AI above or connect Google Calendar in Settings.
                 </Text>
               </View>
             ) : (
@@ -959,16 +1019,27 @@ export function CommandScreen({
                   key={ev.id}
                   style={[
                     styles.scheduleRow,
-                    index < stats.todaySchedule.length - 1 && styles.scheduleRowBorder,
+                    index < stats.todaySchedule.length - 1 && styles.rowHairline,
                   ]}
                 >
-                  <View style={[styles.dot, { backgroundColor: dotColorForEvent(ev) }]} />
                   <Text style={styles.scheduleTime} numberOfLines={1}>
                     {formatClock(ev.start_time)}
                   </Text>
-                  <Text style={styles.scheduleTitle} numberOfLines={1}>
-                    {ev.title}
-                  </Text>
+                  <View
+                    style={[
+                      styles.timelineBar,
+                      { backgroundColor: dotColorForEvent(ev) },
+                    ]}
+                  />
+                  <View style={styles.scheduleInfo}>
+                    <Text style={styles.scheduleTitle} numberOfLines={1}>
+                      {ev.title}
+                    </Text>
+                    <Text style={styles.scheduleSub} numberOfLines={1}>
+                      {ev.source_app.replace('_', ' ')}
+                      {ev.location ? ` · ${ev.location}` : ''}
+                    </Text>
+                  </View>
                 </View>
               ))
             )}
@@ -976,22 +1047,22 @@ export function CommandScreen({
         </View>
       </ScrollView>
 
-      {/* Floating AI Insight Pill */}
+      {/* Compact Floating Insight Action Bar */}
       <View style={styles.floatingWrap} pointerEvents="box-none">
         <TouchableOpacity
-          style={styles.insightPill}
+          style={styles.insightBarBtn}
           onPress={() => setInsightOpen(true)}
           activeOpacity={0.88}
         >
-          <Sparkles size={15} color={colors.primary} />
-          <Text style={styles.insightPillText}>
-            AI Insight{insightCount > 0 ? ` (${insightCount})` : ''}
+          <Sparkles size={15} color={colors.onPrimary} />
+          <Text style={styles.insightBarText}>
+            AI Insight{insightCount > 0 ? ` · ${insightCount} pending` : ''}
           </Text>
-          <ChevronRight size={15} color={colors.onPrimaryContainer} />
+          <ChevronRight size={15} color={colors.onPrimary} />
         </TouchableOpacity>
       </View>
 
-      {/* Interactive AI Insight Bottom Sheet */}
+      {/* Ergonomic Bottom Sheet Modal with Grab Handle */}
       <Modal
         visible={insightOpen}
         transparent
@@ -1000,6 +1071,7 @@ export function CommandScreen({
       >
         <View style={styles.sheetBackdrop}>
           <View style={styles.sheetCard}>
+            <View style={styles.dragHandle} />
             <View style={styles.sheetHeader}>
               <View style={styles.replyTitleRow}>
                 <Sparkles size={17} color={colors.primary} />
@@ -1098,59 +1170,68 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: spacing.page,
-    paddingTop: 4,
+    paddingTop: 12,
     paddingBottom: 96,
     gap: 14,
   },
   greetingRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 10,
+  },
+  greetingTextWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  dateKicker: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: colors.onSurfaceMuted,
   },
   greeting: {
-    fontSize: 22,
-    lineHeight: 28,
-    letterSpacing: -0.3,
-    fontWeight: '500',
+    fontSize: 24,
+    lineHeight: 30,
+    letterSpacing: -0.4,
+    fontWeight: '700',
     color: colors.onSurface,
-    flex: 1,
   },
   clearBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radius.xs,
+    gap: 5,
+    paddingHorizontal: 12,
+    minHeight: 38,
+    borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: colors.surfaceSubtle,
+    backgroundColor: colors.surface,
   },
   clearBtnText: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: colors.onSurfaceMuted,
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.onSurfaceSecondary,
   },
   promptBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surfaceSubtle,
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.xs,
+    borderRadius: radius.md,
     paddingLeft: 14,
     paddingRight: 8,
-    minHeight: 50,
-    gap: 8,
+    minHeight: 54,
+    gap: 10,
+    ...elevation.card,
   },
   promptBarFocused: {
-    backgroundColor: colors.surface,
     borderColor: colors.primary,
+    borderWidth: 1.5,
   },
   promptInput: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 15,
     color: colors.onSurface,
     paddingVertical: 12,
   },
@@ -1160,23 +1241,72 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   sendIconBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.xs,
+    width: 40,
+    height: 40,
+    borderRadius: radius.sm,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
   micIconBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.xs,
+    width: 40,
+    height: 40,
+    borderRadius: radius.sm,
     backgroundColor: colors.primaryContainer,
     alignItems: 'center',
     justifyContent: 'center',
   },
   micIconBtnActive: {
     backgroundColor: colors.error,
+  },
+  suggestionPanel: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 4,
+    ...elevation.card,
+  },
+  suggestionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 6,
+  },
+  suggestionTitle: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.onSurfaceMuted,
+  },
+  suggestionClose: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  suggestionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 46,
+    paddingVertical: 8,
+  },
+  suggestionKeyword: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primary,
+    minWidth: 82,
+  },
+  suggestionHint: {
+    flex: 1,
+    fontSize: 13,
+    color: colors.onSurfaceSecondary,
+  },
+  rowHairline: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderSubtle,
   },
   recordingBanner: {
     flexDirection: 'row',
@@ -1185,9 +1315,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.errorContainer,
     borderWidth: 1,
     borderColor: colors.errorBorder,
-    borderRadius: radius.sm,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
+    borderRadius: radius.md,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    minHeight: 46,
   },
   recordingDot: {
     width: 8,
@@ -1196,242 +1327,210 @@ const styles = StyleSheet.create({
     backgroundColor: colors.error,
   },
   recordingText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
     color: colors.error,
     flex: 1,
+    fontVariant: ['tabular-nums'],
   },
   stopChip: {
     backgroundColor: colors.error,
-    borderRadius: radius.xs,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    borderRadius: radius.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
   },
   stopChipText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     color: colors.onPrimary,
   },
-  suggestionPanel: {
+  quickRow: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  quickChip: {
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.primaryBorder,
-    borderRadius: radius.md,
-    padding: 12,
-    gap: 8,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    paddingHorizontal: 14,
+    minHeight: 38,
+    justifyContent: 'center',
+    maxWidth: 260,
   },
-  suggestionHeader: {
+  quickChipText: {
+    fontSize: 13,
+    color: colors.onSurfaceSecondary,
+    fontWeight: '500',
+  },
+  briefingCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 14,
+    gap: 12,
+    ...elevation.card,
+  },
+  briefingTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  ringWrap: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ringLabel: {
+    position: 'absolute',
+    fontSize: 10,
+    fontWeight: '700',
+    color: colors.onSurface,
+    fontVariant: ['tabular-nums'],
+  },
+  metricRow: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  suggestionTitle: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.onPrimaryContainer,
-  },
-  suggestionList: {
-    gap: 6,
-  },
-  suggestionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 7,
-    paddingHorizontal: 8,
-    borderRadius: radius.xs,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  keywordBadge: {
-    backgroundColor: colors.primaryContainer,
-    borderRadius: radius.xs,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  keywordBadgeText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.onPrimaryContainer,
-  },
-  suggestionHint: {
-    flex: 1,
-    fontSize: 12,
-    color: colors.onSurface,
-  },
-  quickRow: {
-    gap: 8,
-  },
-  quickChip: {
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.xs,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    maxWidth: 250,
-  },
-  quickChipText: {
-    fontSize: 12,
-    color: colors.onSurfaceMuted,
-    fontWeight: '500',
-  },
-  statStrip: {
-    flexDirection: 'row',
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
-  },
-  statCol: {
+  metricItem: {
     flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 6,
     gap: 2,
   },
-  statDivider: {
-    borderRightWidth: 1,
-    borderRightColor: colors.border,
+  metricDivider: {
+    width: 1,
+    height: 24,
+    backgroundColor: colors.borderSubtle,
   },
-  statPrimary: { backgroundColor: colors.primaryContainer },
-  statSuccess: { backgroundColor: colors.successContainer },
-  statInfo: { backgroundColor: colors.infoContainer },
-  statNumber: {
-    fontSize: 18,
-    fontWeight: '600',
+  metricVal: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: colors.onSurface,
     fontVariant: ['tabular-nums'],
   },
-  statLabel: {
+  metricLabel: {
     fontSize: 11,
     fontWeight: '500',
+    color: colors.onSurfaceMuted,
   },
-  gmailStrip: {
+  gmailRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderSubtle,
+    paddingTop: 10,
+    minHeight: 36,
   },
-  gmailStripWarn: {
+  gmailRowWarn: {
     backgroundColor: colors.warningContainer,
-    borderColor: colors.warningBorder,
+    marginHorizontal: -14,
+    marginBottom: -14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomLeftRadius: radius.md,
+    borderBottomRightRadius: radius.md,
   },
-  gmailStripText: {
+  gmailRowText: {
     flex: 1,
     fontSize: 12,
-    color: colors.onSurfaceMuted,
+    lineHeight: 17,
+    color: colors.onSurfaceSecondary,
   },
-  gmailStripWarnText: {
+  gmailRowWarnText: {
     color: colors.onWarningContainer,
+    fontWeight: '500',
   },
   examplesBox: {
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
-    padding: 14,
-    gap: 10,
-  },
-  examplesHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    padding: 16,
     gap: 6,
+    ...elevation.card,
+  },
+  examplesHead: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    marginBottom: 4,
   },
   examplesTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.onSurface,
+  },
+  examplesKicker: {
+    fontSize: 12,
+    color: colors.onSurfaceMuted,
+  },
+  examplesList: {},
+  exampleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 11,
+    minHeight: 54,
+  },
+  exampleContent: {
+    flex: 1,
+    gap: 2,
+  },
+  exampleMeta: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.primary,
+  },
+  exampleItemTitle: {
     fontSize: 14,
     fontWeight: '600',
     color: colors.onSurface,
   },
-  examplesSubtitle: {
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.onSurfaceMuted,
-  },
-  examplesGrid: {
-    gap: 8,
-  },
-  exampleItem: {
-    backgroundColor: colors.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.sm,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    gap: 4,
-  },
-  exampleTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  exampleItemTitle: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.onSurface,
-  },
-  exampleTag: {
-    backgroundColor: colors.primaryContainer,
-    borderRadius: radius.xs,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  exampleTagText: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: colors.onPrimaryContainer,
-  },
   examplePromptText: {
     fontSize: 12,
-    color: colors.primary,
+    color: colors.onSurfaceMuted,
   },
   errorBox: {
     backgroundColor: colors.errorContainer,
     borderWidth: 1,
     borderColor: colors.errorBorder,
-    borderRadius: radius.sm,
+    borderRadius: radius.md,
     padding: 12,
   },
   errorText: {
     fontSize: 13,
+    lineHeight: 19,
     color: colors.error,
   },
   chatThread: {
-    gap: 12,
+    gap: 14,
   },
   userBubbleWrap: {
     alignItems: 'flex-end',
   },
   userBubble: {
-    maxWidth: '88%',
-    backgroundColor: colors.primary,
+    maxWidth: '86%',
+    backgroundColor: colors.inkDark,
     borderRadius: radius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 4,
+    borderBottomRightRadius: 4,
+    paddingHorizontal: 15,
+    paddingVertical: 11,
+    gap: 3,
   },
-  voiceBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    opacity: 0.9,
-  },
-  voiceBadgeText: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: colors.onPrimary,
-    textTransform: 'uppercase',
+  voiceMetaLabel: {
+    fontSize: 11,
+    fontWeight: '500',
+    color: colors.onSurfaceMuted,
   },
   userBubbleText: {
     fontSize: 14,
     lineHeight: 20,
-    color: colors.onPrimary,
+    color: colors.onInkDark,
   },
   botBlock: {
     gap: 10,
@@ -1439,10 +1538,11 @@ const styles = StyleSheet.create({
   replyCard: {
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.primaryBorder,
+    borderColor: colors.border,
     borderRadius: radius.md,
-    padding: 14,
-    gap: 8,
+    padding: 16,
+    gap: 10,
+    ...elevation.card,
   },
   replyHeader: {
     flexDirection: 'row',
@@ -1456,76 +1556,79 @@ const styles = StyleSheet.create({
   },
   replyTitle: {
     fontSize: 13,
-    fontWeight: '600',
-    color: colors.onPrimaryContainer,
+    fontWeight: '700',
+    color: colors.onSurface,
   },
   replyActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
   speakBtn: {
-    width: 26,
-    height: 26,
+    width: 34,
+    height: 34,
     borderRadius: radius.xs,
     backgroundColor: colors.primaryContainer,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  traceBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
   traceToggle: {
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: '600',
     color: colors.primary,
   },
   replyText: {
-    fontSize: 14,
-    lineHeight: 21,
-    color: colors.onSurface,
+    fontSize: 14.5,
+    lineHeight: 22,
+    color: colors.onSurfaceSecondary,
   },
   emailToggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingTop: 4,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderSubtle,
   },
   emailToggleText: {
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: 12.5,
+    fontWeight: '600',
     color: colors.info,
   },
   emailList: {
-    backgroundColor: colors.infoContainer,
-    borderWidth: 1,
-    borderColor: colors.infoBorder,
-    borderRadius: radius.sm,
-    padding: 10,
-    gap: 6,
+    paddingTop: 4,
   },
   emailItem: {
-    gap: 1,
+    paddingVertical: 8,
+    gap: 2,
   },
   emailSubject: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
-    color: colors.onInfoContainer,
+    color: colors.onSurface,
   },
   emailFrom: {
-    fontSize: 11,
+    fontSize: 11.5,
     color: colors.onSurfaceMuted,
   },
   thinkingBubble: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: colors.surfaceSubtle,
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
-    padding: 14,
+    padding: 15,
   },
   thinkingText: {
+    flex: 1,
     fontSize: 13,
-    color: colors.onSurfaceMuted,
+    color: colors.onSurfaceSecondary,
   },
   conflictBox: {
     backgroundColor: colors.warningContainer,
@@ -1538,35 +1641,37 @@ const styles = StyleSheet.create({
   conflictTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 7,
   },
   conflictHeading: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 13.5,
+    fontWeight: '700',
     color: colors.onWarningContainer,
   },
   conflictItem: {
     borderTopWidth: 1,
     borderTopColor: colors.warningBorder,
-    paddingTop: 6,
+    paddingTop: 8,
     gap: 2,
   },
   conflictName: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '600',
     color: colors.onWarningContainer,
   },
   conflictReason: {
-    fontSize: 12,
+    fontSize: 12.5,
+    lineHeight: 18,
     color: colors.onWarningContainer,
   },
   conflictFix: {
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: 12.5,
+    fontWeight: '600',
     color: colors.primary,
+    marginTop: 2,
   },
   approvalSection: {
-    gap: 8,
+    gap: 10,
   },
   approvalHeaderRow: {
     flexDirection: 'row',
@@ -1574,41 +1679,42 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   sectionSubLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    letterSpacing: 0.4,
-    color: colors.onSurfaceMuted,
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: colors.onSurfaceSecondary,
   },
   approveAllBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: radius.xs,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.sm,
     backgroundColor: colors.primaryContainer,
     borderWidth: 1,
     borderColor: colors.primaryBorder,
   },
   approveAllText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
-    color: colors.onPrimaryContainer,
+    color: colors.primary,
   },
   approvalCard: {
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
-    padding: 14,
+    padding: 15,
     gap: 6,
+    ...elevation.card,
   },
   approvalMeta: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '600',
     color: colors.onSurfaceMuted,
   },
   approvalSummary: {
     fontSize: 14,
-    fontWeight: '500',
+    fontWeight: '600',
     color: colors.onSurface,
+    lineHeight: 20,
   },
   approvalWarn: {
     fontSize: 12,
@@ -1616,49 +1722,50 @@ const styles = StyleSheet.create({
   },
   approvalBtns: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 10,
     marginTop: 6,
   },
   rejectBtn: {
     flex: 1,
-    height: 38,
+    minHeight: 44,
     borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
+    backgroundColor: colors.surfaceSubtle,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
   },
   rejectText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: colors.onSurfaceMuted,
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: colors.onSurfaceSecondary,
   },
   approveBtn: {
     flex: 1.6,
-    height: 38,
+    minHeight: 44,
     borderRadius: radius.sm,
     backgroundColor: colors.primary,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
+    gap: 6,
   },
   approveText: {
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: 13.5,
+    fontWeight: '600',
     color: colors.onPrimary,
   },
   resolvedText: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '600',
-    color: colors.onSuccessContainer,
+    color: colors.success,
     marginTop: 2,
   },
   scheduleSection: {
-    gap: 8,
-    paddingTop: 2,
+    gap: 10,
+    paddingTop: 4,
   },
   scheduleHeaderRow: {
     flexDirection: 'row',
@@ -1666,46 +1773,61 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   scheduleHeading: {
-    fontSize: 15,
-    fontWeight: '500',
+    fontSize: 16,
+    fontWeight: '700',
     color: colors.onSurface,
   },
+  seeAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    minHeight: 36,
+    paddingLeft: 8,
+  },
   seeAllLink: {
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: 13,
+    fontWeight: '600',
     color: colors.primary,
   },
-  scheduleList: {
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
+  scheduleCard: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
     borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: 14,
+    ...elevation.card,
   },
   scheduleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     paddingVertical: 14,
-  },
-  scheduleRowBorder: {
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    minHeight: 58,
   },
   scheduleTime: {
-    width: 80,
-    fontSize: 12,
-    fontWeight: '500',
+    width: 72,
+    fontSize: 12.5,
+    fontWeight: '600',
     color: colors.onSurfaceMuted,
     fontVariant: ['tabular-nums'],
   },
-  scheduleTitle: {
+  timelineBar: {
+    width: 3,
+    height: 28,
+    borderRadius: 2,
+  },
+  scheduleInfo: {
     flex: 1,
+    gap: 2,
+  },
+  scheduleTitle: {
     fontSize: 14,
+    fontWeight: '600',
     color: colors.onSurface,
+  },
+  scheduleSub: {
+    fontSize: 12,
+    color: colors.onSurfaceMuted,
   },
   emptyRow: {
     paddingVertical: 18,
@@ -1722,40 +1844,42 @@ const styles = StyleSheet.create({
     right: 0,
     alignItems: 'center',
   },
-  insightPill: {
+  insightBarBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    borderRadius: radius.xs,
-    backgroundColor: colors.primaryContainer,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.12,
-    shadowRadius: 8,
-    elevation: 3,
+    borderRadius: radius.full,
+    backgroundColor: colors.inkDark,
+    paddingHorizontal: 18,
+    minHeight: 42,
+    ...elevation.floating,
   },
-  insightPillText: {
-    fontSize: 12,
+  insightBarText: {
+    fontSize: 13,
     fontWeight: '600',
-    color: colors.onPrimaryContainer,
+    color: colors.onInkDark,
   },
   sheetBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(17, 24, 39, 0.25)',
+    backgroundColor: 'rgba(15, 23, 42, 0.35)',
     justifyContent: 'flex-end',
   },
   sheetCard: {
     backgroundColor: colors.surface,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    borderTopLeftRadius: radius.md,
-    borderTopRightRadius: radius.md,
-    padding: 24,
-    gap: 16,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    paddingHorizontal: 22,
+    paddingTop: 12,
+    paddingBottom: 28,
+    gap: 14,
+  },
+  dragHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: colors.surfaceMuted,
+    alignSelf: 'center',
+    marginBottom: 4,
   },
   sheetHeader: {
     flexDirection: 'row',
@@ -1763,21 +1887,22 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   sheetTitle: {
-    fontSize: 15,
-    fontWeight: '600',
+    fontSize: 16,
+    fontWeight: '700',
     color: colors.onSurface,
   },
   sheetCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.xs,
+    width: 38,
+    height: 38,
+    borderRadius: radius.sm,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: colors.surfaceSubtle,
   },
   sheetBody: {
-    fontSize: 14,
-    lineHeight: 20,
-    color: colors.onSurfaceMuted,
+    fontSize: 14.5,
+    lineHeight: 22,
+    color: colors.onSurfaceSecondary,
   },
   sheetActions: {
     flexDirection: 'row',
@@ -1786,28 +1911,30 @@ const styles = StyleSheet.create({
   },
   sheetSecondaryBtn: {
     flex: 1,
+    minHeight: 46,
     borderRadius: radius.sm,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceSubtle,
     borderWidth: 1,
     borderColor: colors.border,
-    paddingVertical: 12,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   sheetSecondaryText: {
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: 14,
+    fontWeight: '600',
     color: colors.onSurface,
   },
   sheetPrimaryBtn: {
-    flex: 1.3,
+    flex: 1.4,
+    minHeight: 46,
     borderRadius: radius.sm,
     backgroundColor: colors.primary,
-    paddingVertical: 12,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   sheetPrimaryText: {
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: 14,
+    fontWeight: '600',
     color: colors.onPrimary,
   },
 });
